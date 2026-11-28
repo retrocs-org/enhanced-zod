@@ -164,3 +164,39 @@ For Battle History, add an optional top-level `battles` array with up to 200
 current-season records. Each record has `finished_at` (UTC ISO 8601), `planet`,
 `sector`, and `result` (`red`, `blue`, or `draw`). Publish the latest records
 in the snapshot. History is displayed newest first.
+
+### Operator-run test seasons
+
+On the web host, run these commands as the account that owns the configured
+snapshot directory. The website process needs read access to the snapshot.
+
+```sh
+php _app/bin/conquest.php start 'Test season'
+php _app/bin/conquest.php record BATTLE_ID PLANET ROW COLUMN red attacker_win
+```
+
+Planet, row and column numbers start at 1. Run `record` only after reviewing a
+match outcome. Outcomes are `attacker_win`, `defender_win`, or `draw`. Use a
+unique battle ID and repeat the same arguments if a retry is needed. The
+website shows recorded results and applies control changes immediately. To close the season and preserve its final state, run
+`php _app/bin/conquest.php archive test-season` before starting another. The
+archive appears on the Planetary Conquest page. This workflow requires
+an operator to organize and review matches.
+
+#### Neutral battle pilot
+
+For an operator-run Neutral battle, record the assignment before the match.
+Use the player's 64-character account ID, the dedicated server ID, and the
+battle map shown for the target sector, if configured.
+
+```sh
+php _app/bin/conquest.php reserve BATTLE_ID PLANET ROW COLUMN red ACCOUNT_ID SERVER_ID MAP
+php _app/bin/conquest.php launch BATTLE_ID
+php _app/bin/conquest.php finish BATTLE_ID attacker_win
+```
+
+Use `launch` after the reviewed match has actually started, and `finish` only
+after the operator verifies its result. To withdraw an unstarted assignment,
+run `php _app/bin/conquest.php cancel BATTLE_ID`. Unused reservations expire
+after five minutes. Started battles expire after 45 minutes. The pilot allows
+one active reservation at a time.

@@ -124,6 +124,8 @@ code,dd{overflow-wrap:anywhere}nav[aria-label="Server dashboard sections"]{flex-
 .conquest-regions{display:block;width:100%;min-width:24rem;max-width:100%;margin:auto}
 .conquest-regions-dense{min-width:57rem}
 .conquest-region-shape{fill:var(--sector-bg);stroke:#121d25;stroke-width:3;stroke-linejoin:round}
+.conquest-factions{margin-bottom:.75rem}
+.conquest-factions a[aria-current=true]{border-color:var(--accent);color:var(--accent)}
 .conquest-region-front{stroke:#efcf8c;stroke-dasharray:6 4}
 .conquest-region-contours{fill:url(#conquest-contours);pointer-events:none}
 #conquest-contours path{fill:none;stroke:#fff;stroke-opacity:.16;stroke-width:1.3}

@@ -4,6 +4,7 @@ define('ZODEE_INTERNAL', true);
 if (PHP_VERSION_ID < 80400) { http_response_code(503); exit('zod-enhanced requires PHP 8.4 or newer. Check the PHP version configured for this vhost.'); }
 require __DIR__.'/_app/src/service.php';
 require_once __DIR__.'/_app/src/api_catalog.php';
+require_once __DIR__.'/_app/src/conquest_views.php';
 security_headers();
 $path=rawurldecode(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)??'/');
 // PATH_INFO works on standard Apache PHP setups without rewrite rules.
@@ -18,13 +19,15 @@ try {
         if (!in_array($method,['GET','HEAD'],true)) require_origin();
         $route=$method.' '.$path;
         $result=match($route) {
-            'GET /healthz'=>['ok'=>(int)query('SELECT MAX(version) FROM schema_migrations')->fetchColumn()>=8],
+            'GET /api/conquest/map'=>conquest_native_map($_GET['planet']??'1'),
+            'GET /healthz'=>['ok'=>(int)query('SELECT MAX(version) FROM schema_migrations')->fetchColumn()>=9],
             'POST /api/accounts'=>$service->register(json_input()),
             'POST /api/login'=>$service->login(json_input()),
             'POST /api/logout'=>$service->logout(),
             'POST /api/connect/start'=>$service->startNativeConnect(json_input()),
             'POST /api/connect/poll'=>$service->pollNativeConnect(json_input()),
             'POST /api/connect/cancel'=>$service->cancelNativeConnect(json_input()),
+            'POST /api/server-auth/pair'=>$service->redeemServerPin(json_input()),
             'POST /api/server-auth/start'=>$service->serverAuthStart(json_input()),
             'POST /api/server-auth/approve'=>$service->approveServerAuth(json_input()),
             'POST /api/server-auth/poll'=>$service->serverAuthPoll(json_input()),
@@ -74,6 +77,23 @@ try {
             default=>fail(404,'Endpoint not found.'),
         };
         json_response($result,$route==='POST /api/accounts'?201:200);
+    }
+    if ($method==='POST' && $path==='/my-servers/pair') {
+        require_csrf();
+        $input = $_POST;
+        unset($input['csrf']);
+        $pairing = $service->createServerPin($input);
+        require_once __DIR__.'/_app/src/views.php';
+        page_header('my-servers', $service->currentAccount());
+        ?><section class="shell section page-section">
+            <h1>Pair <?=e($pairing['name'])?></h1>
+            <p>Setup PIN <strong class="mono"><?=e($pairing['pin'])?></strong></p>
+            <p>This PIN expires in 10 minutes and can be used once. Run the agent with <code>--pair</code> on the dedicated host and enter the PIN when prompted.</p>
+            <?php if ($pairing['server'] !== ''): ?><p>Redeeming this PIN replaces the current host credential.</p><?php endif; ?>
+            <a class="button" href="/my-servers">Back to My Servers</a>
+        </section></main><?php
+        page_footer();
+        exit;
     }
     if($method==='GET'&&$path==='/server-presets/download'){$doc=$service->exportPreset(is_string($_GET['server']??null)?$_GET['server']:'',is_string($_GET['name']??null)?$_GET['name']:'');header('Content-Type: application/json');header('Content-Disposition: attachment; filename="zod-server-preset.json"');echo json_encode($doc,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);exit;}
     if($method==='POST'&&$path==='/server-presets'){require_csrf();$json=$_POST['document']??'';$upload=$_FILES['preset_file']??null;if(is_array($upload)&&($upload['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_NO_FILE){if(($upload['error']??1)!==UPLOAD_ERR_OK||($upload['size']??0)>32768||!is_uploaded_file($upload['tmp_name']??''))fail(400,'Invalid preset upload; maximum 32 KiB.');$json=file_get_contents($upload['tmp_name'],false,null,0,32769);}$_POST['document']=$json;if(!is_string($json)||strlen($json)>32768)fail(400,'Preset exceeds 32 KiB.');try{$doc=json_decode($json,true,32,JSON_THROW_ON_ERROR);}catch(Throwable){fail(400,'Invalid preset JSON.');}$input=['server'=>$_POST['server']??'','document'=>$doc];$preview=$service->importPreset($input,($_POST['action']??'')==='import');$_POST['preview_result']=$preview;$method='GET';}

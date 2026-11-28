@@ -37,6 +37,21 @@ type Agent struct {
 	runtimeTrial    bool
 }
 
+func validateHub(hub string) error {
+	u, e := url.Parse(hub)
+	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("invalid hub URL")
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) {
+		return errors.New("hub requires HTTPS; HTTP is allowed only on loopback for local tests")
+	}
+	return nil
+}
+
+func hubClient() *http.Client {
+	return &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 func New(c Config) (*Agent, error) {
 	if c.Mode != "public" && c.Mode != "private" {
 		return nil, errors.New("mode must be public or private")
@@ -45,12 +60,8 @@ func New(c Config) (*Agent, error) {
 		return nil, errors.New("invalid game port")
 	}
 	if c.Mode == "public" {
-		u, e := url.Parse(c.Hub)
-		if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return nil, errors.New("invalid hub URL")
-		}
-		if u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) {
-			return nil, errors.New("hub requires HTTPS; HTTP is allowed only on loopback for local tests")
+		if e := validateHub(c.Hub); e != nil {
+			return nil, e
 		}
 		if c.ID == "" || len(c.Key) < 64 {
 			return nil, errors.New("public mode requires a server ID and credential; run with --login to authorize its cloud owner")
@@ -63,7 +74,7 @@ func New(c Config) (*Agent, error) {
 	if _, e := rand.Read(b); e != nil {
 		return nil, e
 	}
-	return &Agent{cfg: c, client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, secret: hex.EncodeToString(b)}, nil
+	return &Agent{cfg: c, client: hubClient(), secret: hex.EncodeToString(b)}, nil
 }
 
 type hubStatusError struct{ Code int }
@@ -82,7 +93,9 @@ func (a *Agent) request(ctx context.Context, method, path string, in, out any) e
 		return e
 	}
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Authorization", "Bearer "+a.cfg.Key)
+	if a.cfg.Key != "" {
+		r.Header.Set("Authorization", "Bearer "+a.cfg.Key)
+	}
 	resp, e := a.client.Do(r)
 	if e != nil {
 		return e

@@ -1,6 +1,8 @@
 # Planetary Conquest — proposed specification
 
-Implementation remains paused. These rules are a proposal for review, not a released mode.
+The native picker and The War Room show the season map and attackable sectors.
+The native picker is read-only. Online match reservations, launch, and
+server-reported outcomes are still proposed.
 
 Start with an operator-enabled, invite-only seven-day test season on one planet
 with twelve sectors. Red and Blue each start in an opposite corner, with the rest

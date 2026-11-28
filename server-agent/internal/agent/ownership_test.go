@@ -123,3 +123,35 @@ func TestUnownedPublicHostCannotStartEngine(t *testing.T) {
 		t.Fatal("host launch proceeded before owner check")
 	}
 }
+
+func TestSetupPINStoresAssignedIdentity(t *testing.T) {
+	const serverID = "a1b2c3d4-0000-4000-8000-000000000001"
+	const pin = "ABCDEF1234"
+	key := strings.Repeat("b", 64)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if r.Method != "POST" || r.URL.Path != "/api/server-auth/pair" ||
+			r.Header.Get("Authorization") != "" || json.NewDecoder(r.Body).Decode(&body) != nil ||
+			body["pin"] != pin || body["server"] != "" {
+			t.Error("invalid pairing request")
+		}
+		json.NewEncoder(w).Encode(map[string]string{"server": serverID, "key": key, "name": "Paired host", "expires_at": "2030-01-01T00:00:00Z"})
+	}))
+	defer hub.Close()
+	c := Config{Mode: "public", Hub: hub.URL, State: t.TempDir()}
+	var output bytes.Buffer
+	if err := Pair(context.Background(), &c, strings.ToLower(pin), &output); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), key) || strings.Contains(output.String(), pin) {
+		t.Fatal("pairing output exposed a secret")
+	}
+	restarted := Config{Mode: "public", Hub: hub.URL, State: c.State}
+	if err := LoadIdentity(&restarted); err != nil || restarted.ID != serverID || restarted.Key != key || restarted.Name != "Paired host" {
+		t.Fatal("paired identity did not survive restart", err)
+	}
+	info, err := os.Stat(identityPath(c))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("paired identity file must be private", err)
+	}
+}

@@ -17,7 +17,10 @@ import (
 	"time"
 )
 
-type hostIdentity struct{ Hub, Server, Key string }
+type hostIdentity struct {
+	Hub, Server, Key string
+	Name             string `json:",omitempty"`
+}
 
 func identityPath(c Config) string { return filepath.Join(c.State, "credentials", "identity.json") }
 
@@ -42,16 +45,19 @@ func LoadIdentity(c *Config) error {
 		return e
 	}
 	var saved hostIdentity
-	if json.Unmarshal(data, &saved) != nil || saved.Server != c.ID || strings.TrimRight(saved.Hub, "/") != strings.TrimRight(c.Hub, "/") || len(saved.Key) != 64 {
+	if json.Unmarshal(data, &saved) != nil || (c.ID != "" && saved.Server != c.ID) || strings.TrimRight(saved.Hub, "/") != strings.TrimRight(c.Hub, "/") || len(saved.Key) != 64 || saved.Server == "" {
 		return errors.New("stored server identity does not match this hub and server ID; use a separate --state directory")
 	}
 	if _, e = hex.DecodeString(saved.Key); e != nil {
 		return errors.New("invalid stored server credential")
 	}
-	c.Key = saved.Key
+	c.ID, c.Key = saved.Server, saved.Key
+	if c.Name == "" {
+		c.Name = saved.Name
+	}
 	return nil
 }
-func saveIdentity(c Config) error {
+func saveIdentity(c Config, pairedName string) error {
 	file := identityPath(c)
 	if e := os.MkdirAll(filepath.Dir(file), 0700); e != nil {
 		return e
@@ -69,7 +75,7 @@ func saveIdentity(c Config) error {
 		return e
 	}
 	defer os.Remove(temporary)
-	e = json.NewEncoder(out).Encode(hostIdentity{c.Hub, c.ID, c.Key})
+	e = json.NewEncoder(out).Encode(hostIdentity{Hub: c.Hub, Server: c.ID, Key: c.Key, Name: pairedName})
 	if e == nil {
 		e = out.Sync()
 	}
@@ -82,6 +88,56 @@ func saveIdentity(c Config) error {
 	}
 	return os.Rename(temporary, file)
 }
+func Pair(ctx context.Context, c *Config, pin string, output io.Writer) error {
+	if c.Mode != "public" {
+		return errors.New("--pair requires --mode public")
+	}
+	if e := validateHub(c.Hub); e != nil {
+		return e
+	}
+	pin = strings.ToUpper(strings.TrimSpace(pin))
+	if len(pin) != 10 {
+		return errors.New("setup PIN must be ten hexadecimal characters")
+	}
+	if _, e := hex.DecodeString(pin); e != nil {
+		return errors.New("setup PIN must be ten hexadecimal characters")
+	}
+	a := Agent{cfg: Config{Hub: c.Hub}, client: hubClient()}
+	var response struct {
+		Server, Key, Name string
+		ExpiresAt         string `json:"expires_at"`
+	}
+	if e := a.request(ctx, "POST", "/api/server-auth/pair", map[string]string{"pin": pin, "server": c.ID}, &response); e != nil {
+		return fmt.Errorf("pair dedicated server: %w", e)
+	}
+	if response.Server == "" || len(response.Server) > 64 || (c.ID != "" && c.ID != response.Server) || len(response.Key) != 64 {
+		return errors.New("invalid server identity returned")
+	}
+	for _, ch := range response.Server {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
+			return errors.New("invalid server ID returned")
+		}
+	}
+	if _, e := hex.DecodeString(response.Key); e != nil {
+		return errors.New("invalid server token returned")
+	}
+	expires, e := time.Parse(time.RFC3339, response.ExpiresAt)
+	if e != nil {
+		return errors.New("invalid server token expiry returned")
+	}
+	paired := *c
+	paired.ID, paired.Key = response.Server, response.Key
+	if paired.Name == "" {
+		paired.Name = response.Name
+	}
+	if e := saveIdentity(paired, paired.Name); e != nil {
+		return fmt.Errorf("save credential for %s: %w; generate a re-pairing PIN for this ID", paired.ID, e)
+	}
+	*c = paired
+	fmt.Fprintf(output, "Server ID: %s\nCredential expires: %s\n", paired.ID, expires.UTC().Format(time.RFC3339))
+	return nil
+}
+
 func Authorize(ctx context.Context, c *Config, output io.Writer) error {
 	if c.Mode != "public" {
 		return errors.New("--login is only required for public servers")
@@ -98,7 +154,7 @@ func Authorize(ctx context.Context, c *Config, output io.Writer) error {
 		return e
 	}
 	// Keep the host key before approval so interruption cannot orphan a registered server.
-	if e = saveIdentity(*c); e != nil {
+	if e = saveIdentity(*c, ""); e != nil {
 		return fmt.Errorf("save private server credential: %w", e)
 	}
 	var start struct {

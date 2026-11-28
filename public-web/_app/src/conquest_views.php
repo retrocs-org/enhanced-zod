@@ -104,6 +104,36 @@ function conquest_preview_planets(): array {
     return $planets;
 }
 
+function conquest_native_map(mixed $requested): array {
+    $season = conquest_snapshot(env_value('ZOD_CONQUEST_SNAPSHOT'));
+    $planets = $season['planets'] ?? conquest_preview_planets();
+    $index = filter_var($requested, FILTER_VALIDATE_INT, [
+        'options' => ['min_range' => 1, 'max_range' => count($planets)],
+    ]);
+    if ($index === false) fail(404, 'Planet not found.');
+    $planet = $planets[$index - 1];
+    $result = [
+        'season' => rawurlencode($season['season'] ?? 'Season opening preview'),
+        'planet' => rawurlencode($planet['name']),
+        'planets' => (string)count($planets),
+        'preview' => $season === null ? '1' : '0',
+        'columns' => (string)count($planet['rows'][0]),
+        'rows' => (string)count($planet['rows']),
+    ];
+    foreach ($planet['rows'] as $y => $row) {
+        foreach ($row as $x => $sector) {
+            if ($sector === null) continue;
+            $key = 'sector_'.$y.'_'.$x;
+            $result[$key.'_name'] = rawurlencode($sector['name']);
+            $result[$key.'_map'] = rawurlencode($sector['map'] ?? '');
+            $result[$key.'_owner'] = $sector['owner'];
+            $result[$key.'_front'] = implode(',', conquest_attackers($planet['rows'], $x, $y));
+            $result[$key.'_points'] = (string)($sector['control_points'] ?? 3);
+        }
+    }
+    return $result;
+}
+
 function conquest_control_bar(array $counts, bool $showPercentages = true): void {
     $total = array_sum($counts);
     $owners = ['red', 'neutral', 'blue'];
@@ -152,7 +182,7 @@ function conquest_map_point(string $planet, string $type, int $x, int $y): strin
         (30 + 114 * $y + ($type === 'vertical' ? 57 : 0) + $dy);
 }
 
-function render_conquest_map(array $planet): void {
+function render_conquest_map(array $planet, ?string $faction): void {
     $width = count($planet['rows'][0]);
     $height = count($planet['rows']);
     ?>
@@ -181,6 +211,7 @@ function render_conquest_map(array $planet): void {
                     $description = $sector['name'].' · '.$status;
                     if (isset($sector['map'])) $description .= ' · Battle map: '.$sector['map'];
                     $attackers = conquest_attackers($planet['rows'], $x, $y);
+                    $highlight = $faction === null ? $attackers !== [] : in_array($faction, $attackers, true);
                     if ($attackers !== []) {
                         $description .= ' · Attackable by '.implode(' and ', array_map(
                             static fn(string $faction): string => CONQUEST_OWNERS[$faction], $attackers
@@ -195,7 +226,7 @@ function render_conquest_map(array $planet): void {
                     ?>
                     <g class="conquest-<?=$sector['owner']?>" role="img" aria-label="<?=e($description)?>">
                         <title><?=e($description)?></title>
-                        <polygon class="conquest-region-shape<?=$attackers !== [] ? ' conquest-region-front' : ''?>" points="<?=$points?>"/>
+                        <polygon class="conquest-region-shape<?=$highlight ? ' conquest-region-front' : ''?>" points="<?=$points?>"/>
                         <polygon class="conquest-region-contours" points="<?=$points?>"/>
                         <rect class="conquest-region-label" x="<?=$cx - 64?>" y="<?=$cy - 20?>" width="128" height="42" rx="5"/>
                         <text class="conquest-region-name" x="<?=$cx?>" y="<?=$cy - 2?>"><?=e($label)?></text>
@@ -209,7 +240,15 @@ function render_conquest_map(array $planet): void {
 }
 
 function render_conquest(): void {
-    $season = conquest_snapshot(env_value('ZOD_CONQUEST_SNAPSHOT'));
+    $file = env_value('ZOD_CONQUEST_SNAPSHOT');
+    $archive = $_GET['season'] ?? '';
+    $archive = is_string($archive) && preg_match('/\A[a-z0-9-]{1,64}\z/', $archive) ? $archive : '';
+    $season = $file === '' ? null : conquest_snapshot($archive === '' ? $file : $file.'.archive-'.$archive.'.json');
+    if ($archive !== '' && $season === null) fail(404, 'Season archive not found.');
+    $faction = $_GET['faction'] ?? null;
+    $faction = in_array($faction, ['red', 'blue'], true) ? $faction : null;
+    $seasonQuery = $archive === '' ? '' : 'season='.rawurlencode($archive).'&';
+    $factionQuery = $faction === null ? '' : 'faction='.$faction.'&';
     $planets = $season['planets'] ?? conquest_preview_planets();
     $seasonCounts = array_fill_keys(array_keys(CONQUEST_OWNERS), 0);
     foreach ($planets as $planet) {
@@ -225,6 +264,25 @@ function render_conquest(): void {
     <section class="shell section page-section conquest">
         <h1>Planetary Conquest</h1>
         <h2 id="territory">Territory</h2>
+        <?php if ($file !== ''): ?>
+            <?php $archives = array_slice(array_reverse(glob($file.'.archive-*.json', GLOB_NOSORT) ?: []), 0, 20); ?>
+            <?php if ($archives !== []): ?>
+                <details>
+                    <summary>Season archive</summary>
+                    <ul>
+                        <li><a href="?">Current season</a></li>
+                        <?php foreach ($archives as $path):
+                            $id = substr($path, strlen($file.'.archive-'), -5);
+                            if (!preg_match('/\A[a-z0-9-]{1,64}\z/', $id)) continue;
+                            $archived = conquest_snapshot($path);
+                            if ($archived === null) continue;
+                        ?>
+                            <li><a href="?season=<?=e($id)?>" <?=$id === $archive ? 'aria-current="page"' : ''?>><?=e($archived['season'])?></a></li>
+                        <?php endforeach; ?>
+                    </ul>
+                </details>
+            <?php endif; ?>
+        <?php endif; ?>
         <?php if ($season === null): ?>
             <p>No live season has been published. Select a planet below to preview the start of a season.</p>
         <?php else: ?>
@@ -242,7 +300,7 @@ function render_conquest(): void {
                 <ul class="conquest-atlas conquest-atlas-season">
                     <?php foreach ($planets as $index => $planet): ?>
                         <li>
-                            <a href="?planet=<?=$index + 1?>#planet-map" <?=$selectedIndex === $index ? 'aria-current="true"' : ''?>>
+                            <a href="?<?=e($seasonQuery.$factionQuery)?>planet=<?=$index + 1?>#planet-map" <?=$selectedIndex === $index ? 'aria-current="true"' : ''?>>
                                 <span class="conquest-globe biome-<?=$planet['biome']?>" aria-hidden="true"></span>
                                 <strong><?=e($planet['name'])?></strong>
                                 <?php conquest_control_bar($planet['counts'], false); ?>
@@ -261,7 +319,13 @@ function render_conquest(): void {
                             <?php endforeach; ?>
                         </ul>
                     </div>
-                    <?php render_conquest_map($selectedPlanet); ?>
+                    <nav class="button-row conquest-factions" aria-label="Attackable sectors by faction">
+                        <?php foreach (['all' => 'Both factions', 'red' => 'Red', 'blue' => 'Blue'] as $choice => $label): ?>
+                            <a class="button" href="?<?=e($seasonQuery)?>planet=<?=$selectedIndex + 1?>&amp;faction=<?=$choice?>#planet-map"
+                                <?=$choice === ($faction ?? 'all') ? 'aria-current="true"' : ''?>><?=$label?></a>
+                        <?php endforeach; ?>
+                    </nav>
+                    <?php render_conquest_map($selectedPlanet, $faction); ?>
                     <p class="small dim">Dashed borders mark sectors that a neighboring faction can attack. Hover over a sector for details.</p>
                 </section>
             <?php else: ?>
@@ -288,7 +352,7 @@ function render_conquest(): void {
 
 function render_conquest_battles(?array $season): void {
     $battles = $season['battles'] ?? [];
-    $results = ['red' => 'Red victory', 'blue' => 'Blue victory', 'draw' => 'Draw'];
+    $results = ['red' => 'Red victory', 'blue' => 'Blue victory', 'neutral' => 'Neutral defense held', 'draw' => 'Draw'];
     $history = [];
     if (is_array($battles) && array_is_list($battles)) {
         foreach (array_slice($battles, 0, 200) as $battle) {
@@ -308,13 +372,24 @@ function render_conquest_battles(?array $season): void {
         <?php else: ?>
             <div class="panel table-scroll">
                 <table>
-                    <thead><tr><th scope="col">Finished</th><th scope="col">Planet</th><th scope="col">Sector</th><th scope="col">Result</th></tr></thead>
+                    <thead><tr><th scope="col">Finished</th><th scope="col">Planet</th><th scope="col">Sector</th><th scope="col">Result</th><th scope="col">Control change</th></tr></thead>
                     <tbody>
                         <?php foreach ($history as $battle): ?>
                             <tr>
                                 <td><time datetime="<?=e($battle['finished_at'])?>"><?=e(stamp($battle['finished_at']))?></time></td>
                                 <td><?=e($battle['planet'])?></td><td><?=e($battle['sector'])?></td>
                                 <td><?=e($results[$battle['result']])?></td>
+                                <td><?php
+                                    $before = $battle['owner_before'] ?? '';
+                                    $after = $battle['owner_after'] ?? '';
+                                    if (is_string($before) && is_string($after) && isset(CONQUEST_OWNERS[$before], CONQUEST_OWNERS[$after])) {
+                                        if ($before !== $after) {
+                                            echo e(CONQUEST_OWNERS[$before].' → '.CONQUEST_OWNERS[$after]);
+                                        } elseif (is_int($battle['points_before'] ?? null) && is_int($battle['points_after'] ?? null)) {
+                                            echo e($battle['points_before'].' → '.$battle['points_after'].' control points');
+                                        }
+                                    }
+                                ?></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>

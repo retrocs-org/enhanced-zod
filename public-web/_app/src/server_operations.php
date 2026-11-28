@@ -62,7 +62,7 @@ trait ServerOperationsService {
             if(in_array($action,['disable','enable','revoke-host'],true)){
                 if($action==='revoke-host')query('UPDATE server_keys SET key_hash=? WHERE id=?',[token_hash(random_token()),$server]);
                 query('UPDATE server_owners SET '.($action==='revoke-host'?'host_revoked=1':'hosting_enabled=?').' WHERE server_id=?',$action==='revoke-host'?[$server]:[$action==='enable'?1:0,$server]);
-                if($action!=='enable'){query('DELETE FROM servers WHERE id=?',[$server]);query('DELETE FROM join_tickets WHERE server_id=?',[$server]);query('DELETE FROM native_connections WHERE server_id=?',[$server]);query('DELETE FROM server_auth_requests WHERE server_id=?',[$server]);}
+                if($action!=='enable'){query('DELETE FROM servers WHERE id=?',[$server]);query('DELETE FROM join_tickets WHERE server_id=?',[$server]);query('DELETE FROM native_connections WHERE server_id=?',[$server]);query('DELETE FROM server_auth_requests WHERE server_id=?',[$server]);query('DELETE FROM server_pairing_pins WHERE server_id=?',[$server]);}
             }elseif(in_array($action,['schedule-maintenance','cancel-maintenance'],true)){
                 $at=0;$reason='';$mode='stop';if($action==='schedule-maintenance'){$at=time()+int_value($in['delay']??300,30,86400);$reason=clean_text($in['reason']??null,160);$mode=$in['maintenance_action']??'stop';if(!in_array($mode,['stop','restart'],true))fail(400,'Invalid maintenance action.');}
                 query('UPDATE server_owners SET maintenance_at=?,maintenance_reason=?,maintenance_action=? WHERE server_id=?',[$at,$reason,$mode,$server]);$details=$action==='cancel-maintenance'?'Cancelled':$mode.' at '.gmdate('c',$at).': '.$reason;

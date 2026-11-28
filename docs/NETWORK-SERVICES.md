@@ -217,7 +217,7 @@ a pending request; requests expire after five minutes. Accounts are case-insensi
 public names come from the account. One account may hold one verified connection
 per public server. The website's manual ticket commands remain available.
 
-The default directory is `https://zodee.retrocs.org/index.php`. Set
+The default directory is `https://enhanced-zod.retrocs.org/index.php`. Set
 `ZOD_PORTAL_URL` to use another HTTPS portal. Local development alone may set
 `ZOD_PORTAL_DEV_HTTP=1` with a loopback HTTP URL. TLS verifies the certificate and
 hostname; redirects are rejected. Builds copy public system CA roots into
@@ -482,6 +482,25 @@ Migration 005 makes a cloud owner mandatory for public hosting. Apply pending
 migrations with `php _app/bin/migrate.php` and update the website, agent and engine
 together. Existing unowned credentials cannot publish or accept cloud players
 until claimed by an account. Campaign and private/LAN hosting remain account-free.
+
+For web-first registration, open **My Servers**, choose a name and hosting
+preference, and generate a setup PIN. Each PIN can be used once within ten
+minutes. On the dedicated host, run the agent and enter the PIN at the prompt:
+
+```sh
+zod-agent --mode public --hub https://enhanced-zod.retrocs.org/index.php --state /var/lib/zod --pair
+```
+
+The agent saves the portal-assigned server ID and 90-day credential in the
+private state directory. Start the agent again with the same hub and state
+directory. The stored identity supplies the ID. A site operator enables the
+new server in the moderation console before it can appear in the directory.
+Hosting preferences are recorded for future conquest approval.
+
+Use **Generate re-pairing PIN** on the existing server to replace its token
+while preserving its ID. Redeeming the PIN ends the previous host session
+and clears its live listing until the agent announces again. The owner's
+server console can revoke host access.
 
 Start a public agent with `--login`, its normal `--engine`, `--data`, `--state`,
 `--hub` and `--id` arguments. It prints a five-minute browser URL and code, which

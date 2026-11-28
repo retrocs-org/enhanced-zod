@@ -8,6 +8,7 @@
 #include "zcontent.h"
 #include <vector>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 
 static bool file_exists(const std::string &path) {
@@ -31,16 +32,24 @@ std::string ZAsset_Profile() {
     char *path=SDL_GetPrefPath("ZodEngine", "Zod");
     std::string result=path?path:""; SDL_free(path); return result;
 }
+static std::atomic<unsigned> import_generation{0};
+
 std::string ZAsset_OverlayPath(const std::string &relative) {
     if(relative.find("..")!=std::string::npos)return "";
     if(relative.compare(0,7,"assets/")==0||relative.compare(0,5,"maps/")==0){std::string local=ZAsset_Profile()+"content/"+relative;if(file_exists(local))return local;}
-    std::string root=[]() {
-        const std::string profile=ZAsset_Profile(); if(profile.empty()) return std::string();
-        std::ifstream marker(profile+"import-active.txt"); std::string id; std::getline(marker,id);
-        if(id.empty() || id.size()>96 || !std::all_of(id.begin(),id.end(),[](unsigned char c){return std::isalnum(c)||c=='-'||c=='_';})) return std::string();
-        std::string base=profile+"imports/"+id+"/assets/";
-        return file_exists(base+"original-z/manifest.json")?base:std::string();
-    }();
+    thread_local unsigned cached_generation = static_cast<unsigned>(-1);
+    thread_local std::string root;
+    const unsigned generation = import_generation.load();
+    if(cached_generation != generation) {
+        root = []() {
+            const std::string profile=ZAsset_Profile(); if(profile.empty()) return std::string();
+            std::ifstream marker(profile+"import-active.txt"); std::string id; std::getline(marker,id);
+            if(id.empty() || id.size()>96 || !std::all_of(id.begin(),id.end(),[](unsigned char c){return std::isalnum(c)||c=='-'||c=='_';})) return std::string();
+            std::string base=profile+"imports/"+id+"/assets/";
+            return file_exists(base+"original-z/manifest.json")?base:std::string();
+        }();
+        cached_generation = generation;
+    }
     if(root.empty() || relative.compare(0,7,"assets/") || relative.find("..")!=std::string::npos) return "";
     const std::string path=root+relative.substr(7);
     return file_exists(path)?path:"";
@@ -186,6 +195,7 @@ void ZAssetImport::Poll() {
             const std::string marker=ZAsset_Profile()+"import-active.txt", temp=job+"/active.tmp";
             {std::ofstream file(temp,std::ios::binary);file<<id<<"\n";file.close();if(!file){phase="error";message="Could not save the imported asset selection.";return;}}
             if(!SDL_RenamePath(temp.c_str(),marker.c_str())){phase="error";message="Import finished, but the active media selection could not be saved.";}
+            else ++import_generation;
         } else if(exit_code!=0 && phase!="error" && phase!="cancelled") {phase="error";message="The import process stopped unexpectedly. Your active media has not changed.";}
     }
 }

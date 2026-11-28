@@ -110,8 +110,8 @@ void ZVideo_SetFullscreen(bool fullscreen)
     if (!g_window) return;
     // No exclusive mode is ever set, so SDL3 gives borderless desktop
     // fullscreen - no frame, no mode switch.
-    SDL_SetWindowFullscreen(g_window, fullscreen);
-    SDL_SyncWindow(g_window);
+    if (!SDL_SetWindowFullscreen(g_window, fullscreen) || !SDL_SyncWindow(g_window))
+        SDL_Log("Could not change fullscreen mode: %s", SDL_GetError());
 }
 
 bool ZVideo_GetFullscreen()
@@ -161,7 +161,7 @@ SDL_Surface *ZVideo_SetMode(int w, int h, bool fullscreen)
     }
     else
     {
-        SDL_SetWindowFullscreen(g_window, fullscreen);
+        if (ZVideo_GetFullscreen() != fullscreen) ZVideo_SetFullscreen(fullscreen);
     }
 
     // (Re)build the logical framebuffer + texture when the resolution changes.

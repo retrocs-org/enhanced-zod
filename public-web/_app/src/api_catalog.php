@@ -5,6 +5,8 @@ if (!defined('ZODEE_INTERNAL') && PHP_SAPI !== 'cli') { http_response_code(404);
 function api_catalog(): array {
     return [
         ['GET','/healthz','Public','Checks that the database schema is available.',true],
+        ['GET','/api/conquest/map','Public','Planetary Conquest sector names, owners, maps and attackable fronts. Optional planet index starts at 1.',true],
+        ['POST','/api/server-auth/pair','One-time setup PIN','Assign or renew a dedicated server identity using a setup PIN from My Servers.',false],
         ['GET','/api/servers','Public','Active public servers, lobby state, player counts and connection addresses.',true],
         ['GET','/matches','Public','Compatibility alias for the public server directory.',true],
         ['GET','/api/leaderboard','Public','All-time public commander records, ordered by wins and kills.',true],

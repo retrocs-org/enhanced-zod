@@ -1378,8 +1378,8 @@ void ZFrontEnd::AdjustSetting(int i, int dir, int absolute)
 	switch(i)
 	{
 	case SET_FULLSCREEN:
-		zod_fullscreen = absolute != -1000 ? absolute != 0 : !zod_fullscreen;
-		ZVideo_SetFullscreen(zod_fullscreen);
+		ZVideo_SetFullscreen(absolute != -1000 ? absolute != 0 : !ZVideo_GetFullscreen());
+		zod_fullscreen = ZVideo_GetFullscreen();
 		break;
 	case SET_SCENES:
 		zod_scenes = absolute != -1000 ? absolute != 0 : !zod_scenes;
@@ -1496,6 +1496,7 @@ void ZFrontEnd::Render()
     case SCR_MULTIPLAYER_GUIDE:RenderMultiplayerGuide();break;
     case SCR_BUILD_INFO:RenderBuildInfo();break;
     case SCR_DIAGNOSTICS:RenderDiagnostics();break;
+    case SCR_CONQUEST:RenderConquest();break;
     case SCR_SINGLE_PLAYER:case SCR_MULTIPLAYER_MENU:case SCR_CAMPAIGN_MENU:case SCR_COOPERATIVE_MENU:case SCR_OFFLINE_MENU:case SCR_ONLINE_MENU:RenderPlayModes();break;
     case SCR_EDITOR: if(workspace && workspace->Render()) {
         string play=workspace->PlayPath();editor_testing=!play.empty();if(!editor_testing)workspace.reset();ZVideo_SetFullscreen(editor_fullscreen_previous);screen=SCR_MAIN;ScanCustomMaps(true);
@@ -2691,6 +2692,13 @@ void ZFrontEnd::RenderImport()
     }
     DrawLabel(font_ui_medium,18,"Imported files stay in your game profile. The installed app stays intact.",x+32,y+378,C_STEEL_DIM);
     auto checks=ZAsset_CheckContent();
+    if(import_only && !asset_import.Busy()) {
+        bool ready = std::all_of(checks.begin(), checks.end(), [](const ZAssetCheck &check) {
+            return check.present == check.total;
+        });
+        DrawLabel(font_ui_medium,18,ready ? "Content check passed. Quit and reopen Enhanced ZOD to play."
+            : "Choose a disc for missing media, or Import levels for missing maps.",x+32,y+297,ready?C_STEEL_HI:C_AMBER);
+    }
     for(size_t i=0;i<checks.size();++i){const auto &check=checks[i];DrawLabel(font_ui_medium,16,check.category+": "+to_string(check.present)+"/"+to_string(check.total),x+32+(i%3)*255,y+405+(i/3)*24,check.present==check.total?C_STEEL:C_AMBER);}
     if(!asset_import.Busy()&&Button("Repair / reimport",x+32,y+340,210,32))asset_import.Choose(ZVideo_GetWindow());
     if(!asset_import.Busy()&&Button("Export diagnostics",x+260,y+340,220,32)){ReviewDiagnostics();}
@@ -2734,7 +2742,7 @@ void ZFrontEnd::RenderPlayModes(){
   case SCR_COOPERATIVE_MENU:title="CAMPAIGNS / COOPERATIVE";parent=SCR_CAMPAIGN_MENU;choices=0;break;
   case SCR_MULTIPLAYER_MENU:title="MULTIPLAYER";break;
   case SCR_OFFLINE_MENU:title="MULTIPLAYER / PLAY OFFLINE";parent=SCR_MULTIPLAYER_MENU;choices=1;break;
-  default:title="MULTIPLAYER / PLAY ONLINE";parent=SCR_MULTIPLAYER_MENU;choices=1;break;
+  default:title="MULTIPLAYER / PLAY ONLINE";parent=SCR_MULTIPLAYER_MENU;choices=2;break;
  }
  if(choices){if(kb_dy)mode_choice=(mode_choice+kb_dy+choices)%choices;mode_choice=max(0,min(mode_choice,choices-1));}
  DimScreen(190);DrawPanel(180,110,920,580);DrawLabel(font_ui,29,title,216,142,C_AMBER);
@@ -2755,11 +2763,112 @@ void ZFrontEnd::RenderPlayModes(){
   case SCR_OFFLINE_MENU:
    if(item("Play against AI","Choose a map, AI opponents, teams and difficulty for a local battle.",224,0)){kb_activate=false;actions.push_back(Action(FE_OPEN_SKIRMISH));return;}break;
   default:
-   item("Planetary Conquest","Planned: online planetary territory war through our public infrastructure.",216,-1,false);
-   if(item("Server Browser","Public Servers, Private Servers by address, and nearby LAN Servers.",350,0)){kb_activate=false;actions.push_back(Action(FE_OPEN_MULTIPLAYER));return;}break;
+   if(item("Planetary Conquest","Inspect the season map and frontline sectors.",216,0)){go(SCR_CONQUEST);LoadConquestPlanet(1);return;}
+   if(item("Server Browser","Public Servers, Private Servers by address, and nearby LAN Servers.",350,1)){kb_activate=false;actions.push_back(Action(FE_OPEN_MULTIPLAYER));return;}break;
  }
  if(Button("Back",860,606,204,44)||kb_back){kb_back=false;go(parent);}
 }
+void ZFrontEnd::LoadConquestPlanet(int planet)
+{
+    conquestRequest.Cancel();
+    conquestPlanet = planet;
+    conquestSectors.clear();
+    conquestChoice = 0;
+    conquestStatus = "Loading territory map...";
+    conquestRequest.Start([planet] {
+        return ZPortal_Request("/api/conquest/map?planet=" + to_string(planet));
+    });
+}
+
+void ZFrontEnd::RenderConquest()
+{
+    if(kb_back) {
+        kb_back = false;
+        conquestRequest.Cancel();
+        screen = SCR_ONLINE_MENU;
+        return;
+    }
+    ZPortalResponse response;
+    if(conquestRequest.Poll(response)) {
+        auto field = [&](const string &key) {
+            string value;
+            ZPortal_String(response.body, key, value);
+            return value;
+        };
+        auto decoded = [](const string &value) {
+            string result;
+            for(size_t i=0; i<value.size(); ++i) {
+                if(value[i]=='%' && i+2<value.size() && isxdigit((unsigned char)value[i+1]) && isxdigit((unsigned char)value[i+2])) {
+                    unsigned char byte = (unsigned char)strtoul(value.substr(i+1,2).c_str(), nullptr, 16);
+                    if(byte>=32 && byte!=127) result += (char)byte;
+                    i+=2;
+                } else result += value[i];
+            }
+            return result;
+        };
+        conquestColumns = atoi(field("columns").c_str());
+        conquestRows = atoi(field("rows").c_str());
+        const int planets = atoi(field("planets").c_str());
+        conquestStatus = response.error.empty() ? "Territory data unavailable. Retry or open The War Room." : response.error;
+        if(response.ok && response.status==200 && planets>=conquestPlanet && planets<=8 &&
+           conquestColumns>=1 && conquestColumns<=12 && conquestRows>=1 && conquestRows<=12) {
+            conquestPlanets = planets;
+            conquestPlanetName = decoded(field("planet"));
+            conquestSeason = decoded(field("season"));
+            for(int y=0; y<conquestRows; ++y) for(int x=0; x<conquestColumns; ++x) {
+                const string key = "sector_"+to_string(y)+"_"+to_string(x);
+                const string name = decoded(field(key+"_name"));
+                const string owner = field(key+"_owner");
+                if(name.empty() || (owner!="red" && owner!="blue" && owner!="neutral")) continue;
+                conquestSectors.push_back({x,y,name,decoded(field(key+"_map")),owner,field(key+"_front"),field(key+"_points")});
+            }
+            if(!conquestSectors.empty()) conquestStatus.clear();
+        }
+    }
+
+    DimScreen(190);
+    DrawPanel(180,110,920,580);
+    DrawLabel(font_ui,29,"PLANETARY CONQUEST",216,142,C_AMBER);
+    if(Button("Back",881,620,165,42)) {
+        conquestRequest.Cancel();
+        screen=SCR_ONLINE_MENU;
+        return;
+    }
+    if(Button("The War Room",216,620,202,42)) {
+        SDL_OpenURL((ZPortal_URL()+"/war-room/conquest?planet="+to_string(conquestPlanet)).c_str());
+    }
+    if(Button("Refresh",430,620,135,42,!conquestRequest.Pending())) LoadConquestPlanet(conquestPlanet);
+    if(Button("< Planet",216,202,145,39,!conquestRequest.Pending() && conquestPlanet>1)) LoadConquestPlanet(conquestPlanet-1);
+    if(Button("Planet >",600,202,145,39,!conquestRequest.Pending() && conquestPlanet<conquestPlanets)) LoadConquestPlanet(conquestPlanet+1);
+    if(conquestSectors.empty()) {
+        DrawLabel(font_ui_medium,17,conquestStatus,216,270,C_STEEL);
+        return;
+    }
+    DrawLabel(font_ui,19,conquestPlanetName,480,207,C_STEEL_HI,1);
+    DrawLabel(font_ui_medium,17,conquestSeason,765,211,C_STEEL);
+    const int count=(int)conquestSectors.size();
+    if(kb_dx || kb_dy) conquestChoice=(conquestChoice+(kb_dx ? kb_dx : kb_dy)+count)%count;
+    const float cellWidth=530.0f/conquestColumns, cellHeight=332.0f/conquestRows;
+    for(int i=0;i<count;++i) {
+        const auto &sector=conquestSectors[i];
+        const float x=216+sector.x*cellWidth, y=259+sector.y*cellHeight;
+        if(Button(to_string(i+1),x,y,cellWidth-4,cellHeight-4,true,i==conquestChoice)) conquestChoice=i;
+        const SDL_Color color=sector.owner=="red" ? C_RED : sector.owner=="blue" ? SDL_Color{120,180,255,255} : C_STEEL_DIM;
+        FillRect(x+4,y+cellHeight-9,cellWidth-12,3,color);
+    }
+    const auto &selected=conquestSectors[conquestChoice];
+    const string owner=selected.owner=="red" ? "Red" : selected.owner=="blue" ? "Blue" : "Neutral / AI defender";
+    DrawLabel(font_ui,19,selected.name,765,267,C_AMBER);
+    DrawLabel(font_ui_medium,17,"Owner: "+owner,765,304,C_STEEL);
+    DrawLabel(font_ui_medium,17,"Control points: "+selected.points+" / 3",765,337,C_STEEL);
+    DrawLabel(font_ui_medium,17,"Battle map",765,377,C_STEEL_DIM);
+    DrawLabel(font_ui_medium,17,selected.map.empty() ? "No map assigned" : selected.map,765,403,C_STEEL);
+    const string front=selected.front=="red" ? "Red can attack" : selected.front=="blue" ? "Blue can attack" :
+        (selected.front=="red,blue" || selected.front=="blue,red") ? "Both factions can attack" : "Locked: no opposing neighbor";
+    DrawLabel(font_ui_medium,17,front,765,448,C_STEEL);
+    DrawLabel(font_ui_medium,16,"Matches require an operator.",765,503,C_STEEL_DIM);
+}
+
 void ZFrontEnd::RenderCampaigns(){
     string picked;if(ZCampaign_PollPack(picked)){campaign_manage=campaign_records=campaign_gallery=false;campaign_dependency_scroll=0;campaign_pack_path=picked;campaign_import_preview=ZCampaign_InspectPack(picked,campaign_pack_summary,campaign_error);}
     bool modal=campaign_import_preview||campaign_manage||campaign_records||campaign_gallery;

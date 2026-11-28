@@ -18,7 +18,7 @@ bool allowed(const std::string &url){
     curl_free(scheme);curl_free(host);curl_free(user);curl_free(query);curl_free(fragment);curl_url_cleanup(parsed);return ok;
 }
 }
-std::string ZPortal_URL(){const char *configured=getenv("ZOD_PORTAL_URL");std::string base=configured&&*configured?configured:"https://zodee.retrocs.org/index.php";while(!base.empty()&&base.back()=='/')base.pop_back();return base;}
+std::string ZPortal_URL(){const char *configured=getenv("ZOD_PORTAL_URL");std::string base=configured&&*configured?configured:"https://enhanced-zod.retrocs.org/index.php";while(!base.empty()&&base.back()=='/')base.pop_back();return base;}
 ZPortalResponse ZPortal_Request(const std::string &path,const std::string &json){
     ZPortalResponse response;static std::once_flag once;static bool initialized=false;
     std::call_once(once,[]{initialized=curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK;});
