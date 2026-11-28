@@ -200,3 +200,14 @@ after the operator verifies its result. To withdraw an unstarted assignment,
 run `php _app/bin/conquest.php cancel BATTLE_ID`. Unused reservations expire
 after five minutes. Started battles expire after 45 minutes. The pilot allows
 one active reservation at a time.
+
+### SMTP relay
+
+Set the `smtp` block in the installed `config.inc.php` to configure outbound
+mail. Leave `host` or `from` empty to disable it. Use `none` for the configured
+internal relay, `starttls` for STARTTLS, or `tls` for implicit TLS. The optional
+`username` and `password` fields enable relay authentication. Set `bind` only
+when PHP must connect from a specific local address.
+
+The transport is available to public-web code through `zod_smtp_send()` in
+`_app/src/smtp.php`. Account recovery currently uses offline recovery codes.

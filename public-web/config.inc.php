@@ -15,6 +15,20 @@ return [
     'ZOD_DB_PASSWORD_FILE' => '', // Optional alternative: /etc/zodee/db-password.
     'ZOD_DB_SOCKET' => '', // Leave empty for a remote database.
 
+    // Outbound SMTP. An empty host or sender disables the mail transport.
+    'smtp' => [
+        'host' => 'smtp.kladhest.se',
+        'port' => 25,
+        'encryption' => 'none', // none, starttls, or tls
+        'username' => '',
+        'password' => '', // Optional. Set real credentials only on the webserver.
+        'from' => 'no-reply@retrocs.org',
+        'from_name' => 'Enhanced ZOD',
+        'ehlo' => 'enhanced-zod.retrocs.org',
+        'bind' => '', // Optional local IP:port, e.g. 192.0.2.10:0 or [2001:db8::10]:0.
+        'timeout' => 10,
+    ],
+
     // Website and integrated network/API services.
     'ZOD_PUBLIC_URL' => 'https://enhanced-zod.retrocs.org',
     'ZOD_CLEAN_URLS' => '0', // Set to '1' only when Apache routes all URLs to index.php.

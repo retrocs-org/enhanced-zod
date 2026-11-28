@@ -9,6 +9,7 @@ function site_config(): array {
         $config = is_file($file) ? require $file : [];
         if (!is_array($config)) throw new RuntimeException('config.inc.php must return a settings array');
         foreach ($config as $key => $value) {
+            if ($key === 'smtp' && is_array($value)) continue;
             if (!is_string($key) || !is_string($value)) throw new RuntimeException('Configuration keys and values must be strings');
         }
     }
