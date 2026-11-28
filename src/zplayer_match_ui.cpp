@@ -149,19 +149,105 @@ void ZPlayer::RenderObjectiveHUD(){
  if(objective_x>=0&&objective_y>=0){int sx,sy;zmap.GetViewShift(sx,sy);int x=objective_x-sx,y=objective_y-sy;if(x>=0&&y>=0&&x<init_w-100&&y<init_h-36){ZMenuTheme::rect(surface,x-6,y-6,14,2,255,195,60);ZMenuTheme::rect(surface,x-6,y+6,14,2,255,195,60);ZMenuTheme::rect(surface,x-6,y-6,2,14,255,195,60);ZMenuTheme::rect(surface,x+6,y-6,2,14,255,195,60);}}
 }
 
-void ZPlayer::BattleFeedback(const string &text){if(text==battle_notice&&SDL_GetTicks()<battle_notice_until)return;battle_notice=text.substr(0,80);battle_notice_until=SDL_GetTicks()+6000;}
-void ZPlayer::RenderBattleFeedback(){
-    auto *surface=ZSDL_Surface::GetMainSoftwareSurface();if(!surface)return;
-    if(!battle_notice.empty()&&SDL_GetTicks()<battle_notice_until){int width=std::min(560,init_w-120);ZMenuTheme::panel(surface,8,86,width,34);ZMenuTheme::queueText(battle_notice.c_str(),18,96,12,{255,215,130,255},width-20);}
-    if(notification_history){int count=0;for(auto it=battle_notifications.rbegin();it!=battle_notifications.rend()&&count<notification_history_page*6+6;++it,++count){if(count<notification_history_page*6)continue;int row=count-notification_history_page*6;ZMenuTheme::panel(surface,8,132+row*28,std::min(500,init_w-120),24);string label=(it->damage?"Damage / ":"Production / ")+it->text;ZMenuTheme::queueText(label.c_str(),16,136+row*28,11,{230,235,240,255},std::min(480,init_w-140));}const char *labels[]={"Newer","Older","Close history"};for(int i=0;i<3;++i){ZMenuTheme::rect(surface,8+i*140,310,134,24,40,55,65);ZMenuTheme::queueText(labels[i],16+i*140,314,11,{240,240,240,255},124);}return;}
-    ZMenuTheme::rect(surface,8,224,240,24,40,55,65);string history="Alerts history ("+to_string(battle_notifications.size())+")";ZMenuTheme::queueText(history.c_str(),16,228,11,{240,240,240,255},230);
-    int row=0;for(auto it=battle_notifications.rbegin();it!=battle_notifications.rend()&&row<3;++it){if(SDL_GetTicks()>=it->until)continue;int width=std::min(420,init_w-120);ZMenuTheme::panel(surface,8,132+row*28,width,24);ZMenuTheme::queueText(it->text.c_str(),16,136+row*28,11,it->damage?SDL_Color{255,140,100,255}:SDL_Color{180,235,180,255},width-16);if(it->damage){int sx,sy;zmap.GetViewShift(sx,sy);int px=std::max(12,std::min(init_w-116,it->x-sx)),py=std::max(16,std::min(init_h-52,it->y-sy));ZMenuTheme::rect(surface,px-6,py-6,12,12,230,55,35);ZMenuTheme::queueText("!",px-2,py-6,10,{255,255,255,255},10);}++row;}
+namespace {
+constexpr int noticeInset=8, noticeHeight=16, noticeStep=19, historyRows=6;
+SDL_Rect historyButton(int height)
+{
+    return {noticeInset,height-HUD_HEIGHT-noticeInset-noticeHeight,88,noticeHeight};
+}
+}
+
+void ZPlayer::BattleFeedback(const string &text)
+{
+    const Uint64 now=SDL_GetTicks();
+    const string label=text.substr(0,80);
+    if (!battle_notifications.empty()) {
+        const auto &latest=battle_notifications.back();
+        if (latest.x<0 && latest.text==label && now<latest.until) return;
+    }
+    if (battle_notifications.size()>=32) battle_notifications.erase(battle_notifications.begin());
+    battle_notifications.push_back({label,-1,-1,false,now,now+4500});
+}
+
+std::vector<std::pair<SDL_Rect,const ZPlayer::BattleNotification *>> ZPlayer::NotificationRows() const
+{
+    const auto button=historyButton(init_h);
+    const int width=std::min(notification_history?300:220,init_w-HUD_WIDTH-2*noticeInset);
+    const int limit=notification_history?historyRows:3;
+    const int offset=notification_history?notification_history_page*historyRows:0;
+    const Uint64 now=SDL_GetTicks();
+    std::vector<std::pair<SDL_Rect,const BattleNotification *>> rows;
+    for (int i=(int)battle_notifications.size()-1-offset; i>=0 && (int)rows.size()<limit; --i) {
+        const auto &notice=battle_notifications[i];
+        if (!notification_history && now>=notice.until) continue;
+        const int y=button.y-noticeStep*((int)rows.size()+1);
+        if (width<=0 || y<noticeInset) break;
+        rows.push_back({{button.x,y,width,noticeHeight},&notice});
+    }
+    return rows;
+}
+
+void ZPlayer::RenderBattleFeedback()
+{
+    auto *surface=ZSDL_Surface::GetMainSoftwareSurface();
+    if (!surface) return;
+    if (!battle_notifications.empty()) {
+        const auto button=historyButton(init_h);
+        ZMenuTheme::rect(surface,button.x,button.y,button.w,button.h,25,36,44);
+        ZMenuTheme::queueText(notification_history?"Close alerts":"Alerts",button.x+5,button.y+2,9,{218,226,232,255},button.w-10);
+        if (notification_history) {
+            for (int i=0; i<2; ++i) {
+                const int x=button.x+(i+1)*(button.w+4);
+                ZMenuTheme::rect(surface,x,button.y,button.w,button.h,25,36,44);
+                ZMenuTheme::queueText(i?"Older":"Newer",x+5,button.y+2,9,{218,226,232,255},button.w-10);
+            }
+        }
+        for (const auto &row : NotificationRows()) {
+            const auto &rect=row.first;
+            const auto &notice=*row.second;
+            const SDL_Color color=notice.damage?SDL_Color{255,164,132,255}:
+                notice.x>=0?SDL_Color{187,230,186,255}:SDL_Color{244,220,170,255};
+            ZMenuTheme::rect(surface,rect.x,rect.y,rect.w,rect.h,20,29,35);
+            ZMenuTheme::rect(surface,rect.x,rect.y,2,rect.h,color.r,color.g,color.b);
+            ZMenuTheme::queueText(notice.text.c_str(),rect.x+6,rect.y+2,9,color,rect.w-12);
+        }
+    }
     if(zod_team_markers){int sx,sy;zmap.GetViewShift(sx,sy);int count=0;for(auto *object:object_list){if(object->IsDestroyed()||object->IsMinion()||object->GetOwner()==NULL_TEAM)continue;int x,y;object->GetCenterCords(x,y);x-=sx;y-=sy;if(x<0||y<0||x>=init_w-100||y>=init_h-36)continue;string marker="T"+to_string(object->GetOwner());ZMenuTheme::rect(surface,x-8,y-24,22,12,10,17,23);ZMenuTheme::queueText(marker.c_str(),x-6,y-24,10,{255,255,255,255},20);if(++count>=100)break;}}
 }
 void ZPlayer::SelectNextIdleFactory(){ZObject *first=nullptr,*next=nullptr;for(auto *object:object_list){if(object->GetOwner()!=our_team||!object->ProducesUnits()||object->IsDestroyed()||(object->GetBuildState()!=BUILDING_SELECT&&object->GetBuildState()!=BUILDING_PAUSED))continue;if(!first||object->GetRefID()<first->GetRefID())first=object;if(object->GetRefID()>last_factory_ref&&(!next||object->GetRefID()<next->GetRefID()))next=object;}if(!next)next=first;if(!next){BattleFeedback("All factories are producing or ready to deploy.");return;}last_factory_ref=next->GetRefID();int x,y;next->GetCenterCords(x,y);FocusCameraTo(x,y);BattleFeedback(unit_limit_reached[our_team]?"Production blocked: unit limit reached. Free a unit slot.":"Idle factory selected: choose production or resume its queue.");select_info.Clear();select_info.selected_list.push_back(next);select_info.SetupGroupDetails();GiveHudSelected();}
 
-void ZPlayer::NotifyBattle(const string &text,int x,int y,bool damage){if(replay_seeking||(damage?!zod_damage_alerts:!zod_production_alerts))return;Uint64 now=SDL_GetTicks();for(auto &notice:battle_notifications)if(notice.damage==damage&&notice.text==text&&std::abs(notice.x-x)<128&&std::abs(notice.y-y)<128&&now-notice.born<(Uint64)zod_alert_cooldown_ms){auto merged=notice;merged.until=now+8000;merged.born=now;merged.x=x;merged.y=y;auto index=&notice-battle_notifications.data();battle_notifications.erase(battle_notifications.begin()+index);battle_notifications.push_back(merged);return;}if(battle_notifications.size()>=32)battle_notifications.erase(battle_notifications.begin());battle_notifications.push_back({text.substr(0,64),x,y,damage,now,now+8000});int channel=damage?1:0;if(zod_alert_sounds&&(!notification_sound_at[channel]||now-notification_sound_at[channel]>=(Uint64)zod_alert_cooldown_ms)){notification_sound_at[channel]=now?now:1;ZSoundEngine::PlayWav(RADAR_SND);}}
-bool ZPlayer::ClickNotification(int x,int y){if(notification_history){if(y>=310&&y<334&&x>=8&&x<428){int button=(x-8)/140;if(button==0)notification_history_page=max(0,notification_history_page-1);if(button==1)notification_history_page=min(max(0,((int)battle_notifications.size()-1)/6),notification_history_page+1);if(button==2)notification_history=false;notification_click=true;return true;}if(x>=8&&x<std::min(508,init_w-112)&&y>=132&&y<300){int index=(int)battle_notifications.size()-1-notification_history_page*6-(y-132)/28;if(index>=0){FocusCameraTo(battle_notifications[index].x,battle_notifications[index].y);notification_click=true;return true;}}return false;}if(x>=8&&x<248&&y>=224&&y<248){notification_history=true;notification_history_page=0;notification_click=true;return true;}int row=0;for(auto it=battle_notifications.rbegin();it!=battle_notifications.rend()&&row<3;++it){if(SDL_GetTicks()>=it->until)continue;int width=std::min(420,init_w-120);if(x>=8&&x<8+width&&y>=132+row*28&&y<158+row*28){FocusCameraTo(it->x,it->y);notification_click=true;return true;}++row;}return false;}
+void ZPlayer::NotifyBattle(const string &text,int x,int y,bool damage){if(replay_seeking||(damage?!zod_damage_alerts:!zod_production_alerts))return;Uint64 now=SDL_GetTicks();for(auto &notice:battle_notifications)if(notice.damage==damage&&notice.text==text&&std::abs(notice.x-x)<128&&std::abs(notice.y-y)<128&&now-notice.born<(Uint64)zod_alert_cooldown_ms){auto merged=notice;merged.until=now+4500;merged.born=now;merged.x=x;merged.y=y;auto index=&notice-battle_notifications.data();battle_notifications.erase(battle_notifications.begin()+index);battle_notifications.push_back(merged);return;}if(battle_notifications.size()>=32)battle_notifications.erase(battle_notifications.begin());battle_notifications.push_back({text.substr(0,64),x,y,damage,now,now+4500});int channel=damage?1:0;if(zod_alert_sounds&&(!notification_sound_at[channel]||now-notification_sound_at[channel]>=(Uint64)zod_alert_cooldown_ms)){notification_sound_at[channel]=now?now:1;ZSoundEngine::PlayWav(RADAR_SND);}}
+bool ZPlayer::ClickNotification(int x,int y)
+{
+    if (battle_notifications.empty()) return false;
+    const SDL_Point point{x,y};
+    const auto button=historyButton(init_h);
+    if (SDL_PointInRect(&point,&button)) {
+        notification_history=!notification_history;
+        notification_history_page=0;
+        notification_click=true;
+        return true;
+    }
+    if (notification_history) {
+        SDL_Rect control=button;
+        const int lastPage=((int)battle_notifications.size()-1)/historyRows;
+        for (int direction : {-1,1}) {
+            control.x+=button.w+4;
+            if (SDL_PointInRect(&point,&control)) {
+                notification_history_page=max(0,min(lastPage,notification_history_page+direction));
+                notification_click=true;
+                return true;
+            }
+        }
+    }
+    for (const auto &row : NotificationRows()) {
+        if (!SDL_PointInRect(&point,&row.first) || row.second->x<0) continue;
+        FocusCameraTo(row.second->x,row.second->y);
+        notification_click=true;
+        return true;
+    }
+    return false;
+}
 
 void ZPlayer::RecordReplayPacket(int id,const char *data,int size){if(replay_active||!zod_record_replays)return;if(id==RESET_GAME||(!replay_recorder.Active()&&id==STORE_MAP&&size>=4&&data&&data[0]==0&&data[1]==0&&data[2]==0&&data[3]==0)){replay_recorder.Finish();auto folder=ZAsset_Profile()+"replays";SDL_CreateDirectory(folder.c_str());replay_record_start=SDL_GetTicks();replay_recorder.Start(folder+"/battle-"+to_string(std::time(nullptr))+"-"+to_string(SDL_GetTicksNS())+".zreplay",our_team);}if(replay_recorder.Active()&&!replay_recorder.Record(SDL_GetTicks()-replay_record_start,id,data,size)){replay_recorder.Finish();BattleFeedback("Replay recording stopped: recording limit or storage error");}}
 bool ZPlayer::PlayReplay(const string &path){ZReplayTape tape;string error;if(!tape.Load(path,error)){frontend.RecordingError(error);return false;}replay_recorder.Finish();ReturnToMenu();client_socket.ClearConnection();replay_tape=std::move(tape);replay_active=true;replay_seeking=false;replay_paused=replay_ended=false;replay_clock=0;replay_speed=1;replay_index=0;replay_tick=SDL_GetTicks();replay_previous_team=our_team;SetPlayerTeam((team_type)replay_tape.team);frontend.Hide();CloseAllMenus();ztime.Resume();ztime.SetGameSpeed(1);return true;}

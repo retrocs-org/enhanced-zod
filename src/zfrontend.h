@@ -102,7 +102,7 @@ public:
 
 private:
 	friend struct ZFrontEndRegression;
-	enum Screen { SCR_MAIN, SCR_REPLAY, SCR_SCORES, SCR_BRIEFING, SCR_LOADING, SCR_QUIT, SCR_LOAD, SCR_CUSTOM, SCR_KEYS, SCR_IMPORT, SCR_SETTINGS, SCR_EDITOR, SCR_CAMPAIGNS, SCR_RECORDINGS, SCR_ALERTS, SCR_MULTIPLAYER_GUIDE, SCR_BUILD_INFO, SCR_DIAGNOSTICS, SCR_SINGLE_PLAYER, SCR_MULTIPLAYER_MENU, SCR_CAMPAIGN_MENU, SCR_COOPERATIVE_MENU, SCR_OFFLINE_MENU, SCR_ONLINE_MENU, SCR_CONQUEST };
+	enum Screen { SCR_MAIN, SCR_REPLAY, SCR_SCORES, SCR_BRIEFING, SCR_LOADING, SCR_QUIT, SCR_LOAD, SCR_CUSTOM, SCR_KEYS, SCR_IMPORT, SCR_SETTINGS, SCR_EDITOR, SCR_CAMPAIGNS, SCR_RECORDINGS, SCR_ALERTS, SCR_MULTIPLAYER_GUIDE, SCR_BUILD_INFO, SCR_DIAGNOSTICS, SCR_SINGLE_PLAYER, SCR_MULTIPLAYER_MENU, SCR_CAMPAIGN_MENU, SCR_COOPERATIVE_MENU, SCR_OFFLINE_MENU, SCR_ONLINE_MENU, SCR_CONQUEST, SCR_CAMPAIGN_VIDEOS };
 
 	struct CustomMap
 	{
@@ -139,7 +139,7 @@ private:
 	ZAssetImport asset_import;
 	bool import_only = false;
 	int focus_button=-1,focus_count=0,focus_index=0;bool focus_activate=false;Screen focus_screen=SCR_MAIN;
-    int campaign_dependency_scroll=0,campaign_backup_choice=0;
+    int campaign_dependency_scroll=0;
     std::string recordingDetails,recordingError;int recordingInspected=-1;
     std::vector<std::string> recordingFiles;int recordingChoice=0,recordingScroll=0;
     void RenderDiagnostics();std::string diagnostic_preview,diagnostic_message;int diagnostic_scroll=0,diagnostic_return_screen=SCR_SETTINGS;bool diagnostic_return_game=false;
@@ -181,12 +181,16 @@ private:
     std::vector<LevelInfo> original_levels;
     bool community_running=false,mission_replay=false;
     int campaign_mission_choice=-1,campaign_mission_scroll=0,campaign_previous_choice=-2;bool campaign_mission_focus=false,history_briefing=false;
-    std::vector<int> CampaignVisibleMissions(const ZCampaign *pack,int unlocked) const;
+    std::vector<bool> CampaignCompletedMissions(const ZCampaign *pack,int unlocked) const;
     std::string CampaignMoviePath(const ZCampaign *pack,int index,bool victory) const;
     void OpenHistoryBriefing(int index);
     int community_next=-1,campaign_scroll=0,briefing_scroll=0,campaign_choice=-1,settings_focus=0;
-    SDL_Texture *campaign_cover=nullptr;std::string campaign_cover_path;
-    std::string campaign_pack_path;ZCampaign campaign_pack_summary;bool campaign_import_preview=false,campaign_manage=false,campaign_records=false,campaign_gallery=false;int gallery_scroll=0;
+    std::string campaign_pack_path;ZCampaign campaign_pack_summary;bool campaign_import_preview=false,campaign_records=false;
+    int gallery_scroll=0;
+    std::string gallery_error;
+    std::vector<std::pair<std::string,std::string>> gallery_clips;
+    void OpenCampaignVideos();
+    void RenderCampaignVideos();
     std::string campaign_error;
     ZPortrait campaign_portrait;
     void ScanCampaigns();void SelectCampaign(int index);void RenderCampaigns();void RenderCommunityBriefing();

@@ -57,12 +57,12 @@ static const SDL_Color C_GREEN      = { 120, 220, 120, 255 };
 // main menu items
 enum
 {
-	ITEM_NEW, ITEM_LOAD, ITEM_REPLAY, ITEM_SKIRMISH, ITEM_CUSTOM, ITEM_MULTI, ITEM_SCORES, MAX_ITEMS
+	ITEM_NEW, ITEM_LOAD, ITEM_REPLAY, ITEM_SKIRMISH, ITEM_CUSTOM, ITEM_MULTI, ITEM_SCORES, ITEM_VIDEOS, MAX_ITEMS
 };
 
 static const char *item_label[MAX_ITEMS] =
 {
-	"Campaigns", "Load Game", "Replay Level", "Skirmish", "Map Editor", "Multiplayer", "High Score"
+	"Campaigns", "Load Game", "Replay Level", "Skirmish", "Map Editor", "Multiplayer", "High Score", "Campaign Videos"
 };
 
 static const char *item_help[MAX_ITEMS] =
@@ -73,7 +73,8 @@ static const char *item_help[MAX_ITEMS] =
 	"Battle on a freshly generated random map.",
 	"Play maps you made, or build one in the map editor.",
 	"Public dedicated servers, local network games and direct connect.",
-	"Your best victories."
+	"Your best victories.",
+	"Watch cinematics from completed missions."
 };
 
 // settings rows on the LED display
@@ -490,13 +491,11 @@ void ZFrontEnd::LoadLevels()
     original_levels=levels;
 }
 
-void ZFrontEnd::LoadProgress()
+static void ReadOriginalProgress(int levelCount, int &current, int &unlocked)
 {
-    if(!selected_campaign.id.empty()) {ZCampaign_Progress(selected_campaign.id,progress_current,progress_unlocked);progress_current=std::min(progress_current,(int)levels.size()-1);progress_unlocked=std::min(progress_unlocked,(int)levels.size()-1);return;}
-
 	//written by the (embedded) server: line 1 = where you are, line 2 = unlocked
-	progress_current = -1;
-	progress_unlocked = 0;
+	current = -1;
+	unlocked = 0;
 
 	const char *home = getenv("HOME");
 	if(!home || !*home) home = getenv("USERPROFILE");
@@ -508,13 +507,19 @@ void ZFrontEnd::LoadProgress()
 
 	int cur = -1, unl = -1;
 	int got = fscanf(fp, "%d %d", &cur, &unl);
-    if(got<1||cur<0||cur>=(int)levels.size()){fclose(fp);fp=fopen((path+".bak").c_str(),"r");if(!fp)return;got=fscanf(fp,"%d %d",&cur, &unl);}
+    if(got<1||cur<0||cur>=levelCount){fclose(fp);fp=fopen((path+".bak").c_str(),"r");if(!fp)return;got=fscanf(fp,"%d %d",&cur, &unl);}
 	fclose(fp);
 
-	if(got >= 1 && cur >= 0 && cur < (int)levels.size()) progress_current = cur;
-	if(got >= 2 && unl >= 0) progress_unlocked = unl;
-	else if(progress_current >= 0) progress_unlocked = progress_current;
-	if(progress_unlocked >= (int)levels.size()) progress_unlocked = (int)levels.size() - 1;
+	if(got >= 1 && cur >= 0 && cur < levelCount) current = cur;
+	if(got >= 2 && unl >= 0) unlocked = unl;
+	else if(current >= 0) unlocked = current;
+	if(unlocked >= levelCount) unlocked = levelCount - 1;
+}
+void ZFrontEnd::LoadProgress()
+{
+    if(!selected_campaign.id.empty()) {ZCampaign_Progress(selected_campaign.id,progress_current,progress_unlocked);progress_current=std::min(progress_current,(int)levels.size()-1);progress_unlocked=std::min(progress_unlocked,(int)levels.size()-1);return;}
+
+    ReadOriginalProgress((int)levels.size(),progress_current,progress_unlocked);
 }
 
 void ZFrontEnd::ReviewDiagnostics(bool inGame){Init();diagnostic_return_screen=screen;diagnostic_return_game=inGame;diagnostic_preview=ZAsset_DiagnosticPreview(asset_import.phase);diagnostic_message.clear();diagnostic_scroll=0;focus_button=-1;focus_activate=false;visible=true;screen=SCR_DIAGNOSTICS;}
@@ -817,7 +822,6 @@ bool ZFrontEnd::EnsureGraphics()
 void ZFrontEnd::FreeGraphics()
 {
     if(workspace)workspace->ReleaseGraphics();
-    SDL_DestroyTexture(campaign_cover);campaign_cover=nullptr;campaign_cover_path.clear();
 	if(target) SDL_DestroyTexture(target);
 	if(background) SDL_DestroyTexture(background);
 	if(glow) SDL_DestroyTexture(glow);
@@ -1329,6 +1333,9 @@ void ZFrontEnd::ActivateItem(int item)
 		Sound(snd_click);
         mode_choice=0;screen=SCR_MULTIPLAYER_MENU;
 		break;
+	case ITEM_VIDEOS:
+        OpenCampaignVideos();
+        break;
 	case ITEM_SCORES:
 		Sound(snd_click);
 		ZHighScore_All(true);
@@ -1491,6 +1498,7 @@ void ZFrontEnd::Render()
 	case SCR_IMPORT:   RenderImport(); break;
 	case SCR_SETTINGS: RenderOptions(); break;
     case SCR_CAMPAIGNS: RenderCampaigns();break;
+    case SCR_CAMPAIGN_VIDEOS: RenderCampaignVideos();break;
     case SCR_RECORDINGS:RenderRecordings();break;
     case SCR_ALERTS:RenderAlerts();break;
     case SCR_MULTIPLAYER_GUIDE:RenderMultiplayerGuide();break;
@@ -1573,7 +1581,7 @@ void ZFrontEnd::RenderCommandMain(bool interactive)
     DrawPanel(72,190,438,490); DrawPanel(536,190,672,490);
     DrawLabel(font_ui,20,"01 / OPERATIONS",98,210,C_AMBER);
     DrawLabel(font_ui,20,"02 / CURRENT OPERATION",564,210,C_AMBER);
-    const int order[]={ITEM_NEW,ITEM_MULTI,ITEM_CUSTOM,ITEM_LOAD,ITEM_REPLAY,ITEM_SCORES};
+    const int order[]={ITEM_NEW,ITEM_MULTI,ITEM_CUSTOM,ITEM_LOAD,ITEM_REPLAY,ITEM_SCORES,ITEM_VIDEOS};
     const int itemCount=sizeof(order)/sizeof(order[0]);
     auto enabled=[&](int item) { return item!=ITEM_LOAD || have_save || progress_current>=0; };
     if(interactive && kb_dy) {
@@ -2716,10 +2724,23 @@ void ZFrontEnd::SelectCampaign(int index){
     if(index>=0){levels.clear();for(const auto &mission:selected_campaign.missions){LevelInfo info;info.title=mission.title;info.planet=DESERT;info.w=info.h=0;ZCampaign_SafeAsset(selected_campaign.root,mission.map,info.file);info.base=mission.map;ZMap map;if(map.Read(info.file.c_str())){info.planet=map.GetMapBasics().terrain_type;info.w=map.GetMapBasics().width;info.h=map.GetMapBasics().height;}levels.push_back(info);}}
     LoadProgress();screen=SCR_MAIN;
 }
-std::vector<int> ZFrontEnd::CampaignVisibleMissions(const ZCampaign *pack,int unlocked) const {
- auto completed=ZCampaign_Completed(pack?pack->id:"original");vector<int> visible;bool next=false;int count=pack?(int)pack->missions.size():(int)original_levels.size();
- for(int i=0;i<count;++i){string key=pack?ZCampaign_MissionKey(*pack,i):original_levels[i].base;bool done=!pack&&i<unlocked||find(completed.begin(),completed.end(),key)!=completed.end();if(!pack)for(const auto &score:ZHighScore_All())done|=score.map_file==original_levels[i].file;if(done)visible.push_back(i);else if(!next&&(!pack||i==unlocked)){visible.push_back(i);next=true;}}return visible;
+vector<bool> ZFrontEnd::CampaignCompletedMissions(const ZCampaign *pack, int unlocked) const
+{
+    const auto completed = ZCampaign_Completed(pack ? pack->id : "original");
+    vector<bool> done(pack ? pack->missions.size() : original_levels.size());
+    const auto &scores = ZHighScore_All();
+    for (int i=0; i<(int)done.size(); ++i) {
+        const string key = pack ? ZCampaign_MissionKey(*pack,i) : original_levels[i].base;
+        done[i] = find(completed.begin(),completed.end(),key) != completed.end();
+        if (!pack) {
+            done[i] = done[i] || i<unlocked || any_of(scores.begin(),scores.end(),[&](const auto &score) {
+                return score.map_file == original_levels[i].file;
+            });
+        }
+    }
+    return done;
 }
+
 string ZFrontEnd::CampaignMoviePath(const ZCampaign *pack,int index,bool victory) const {
  if(pack){if(index<0||index>=(int)pack->missions.size())return "";string video=victory?pack->missions[index].victoryVideo:pack->missions[index].video;if(video.empty())return "";if(video.compare(0,9,"original:")==0){string clip=video.substr(9);return ZMovie_HasClip(clip)?ZSDL_DataPath("assets/videos/"+clip+".mp4"):"";}string path;return ZCampaign_SafeAsset(pack->root,video,path)?path:"";}
  if(index<0||index>=(int)original_levels.size())return "";char clip[32];char letter=planet_letter(original_levels[index].planet);
@@ -2732,7 +2753,7 @@ void ZFrontEnd::OpenHistoryBriefing(int index){
  if(!selected_campaign.id.empty()){const auto &mission=selected_campaign.missions[index];ZPortrait::Init();campaign_portrait.SetRobotID(GRUNT);for(int i=0;i<MAX_ROBOT_TYPES;++i)if(robot_type_string[i]==mission.character)campaign_portrait.SetRobotID(i);campaign_portrait.SetTeam(RED_TEAM);campaign_portrait.SetCords(0,0);campaign_portrait.SetOverMap(false);campaign_portrait.SetTerrainType((planet_type)levels[index].planet);campaign_portrait.SetDoRandomAnims(!zod_reduced_motion);campaign_portrait.StartAnim(UNIT_REPORTING1_ANIM,false);}
 }
 void ZFrontEnd::OpenCampaignGroup(int scope){
- campaign_scope=scope;ScanCampaigns();campaign_choice=scope==2&&!campaigns.empty()?0:-1;campaign_previous_choice=-2;campaign_scroll=0;campaign_mission_focus=false;campaign_import_preview=campaign_manage=campaign_records=campaign_gallery=false;screen=SCR_CAMPAIGNS;clicked=kb_activate=focus_activate=false;
+ campaign_scope=scope;ScanCampaigns();campaign_choice=scope==2&&!campaigns.empty()?0:-1;campaign_previous_choice=-2;campaign_scroll=0;campaign_mission_focus=false;campaign_import_preview=campaign_records=false;screen=SCR_CAMPAIGNS;clicked=kb_activate=focus_activate=false;
 }
 void ZFrontEnd::RenderPlayModes(){
  Screen parent=SCR_MAIN;int choices=2;string title;
@@ -2870,28 +2891,38 @@ void ZFrontEnd::RenderConquest()
 }
 
 void ZFrontEnd::RenderCampaigns(){
-    string picked;if(ZCampaign_PollPack(picked)){campaign_manage=campaign_records=campaign_gallery=false;campaign_dependency_scroll=0;campaign_pack_path=picked;campaign_import_preview=ZCampaign_InspectPack(picked,campaign_pack_summary,campaign_error);}
-    bool modal=campaign_import_preview||campaign_manage||campaign_records||campaign_gallery;
+    string picked;if(ZCampaign_PollPack(picked)){campaign_records=false;campaign_dependency_scroll=0;campaign_pack_path=picked;campaign_import_preview=ZCampaign_InspectPack(picked,campaign_pack_summary,campaign_error);}
+    bool modal=campaign_import_preview||campaign_records;
     DimScreen(190);DrawPanel(100,80,1080,650);DrawLabel(font_ui,30,campaign_scope==1?"CAMPAIGNS / ORIGINAL 1996":campaign_scope==2?"CAMPAIGNS / CUSTOM CAMPAIGNS":"CAMPAIGNS",132,104,C_AMBER);
     bool emptyImported=campaign_scope==2&&campaigns.empty();int first=campaign_scope==2&&!emptyImported?0:-1;campaign_choice=campaign_scope==1?-1:max(first,min(campaign_choice,(int)campaigns.size()-1));
     if(kb_dx&&!modal)campaign_mission_focus=kb_dx>0;
     if(kb_dy&&!modal&&!campaign_mission_focus)campaign_choice=campaign_scope==1?-1:max(first,min(campaign_choice+kb_dy,(int)campaigns.size()-1));
-    if(campaign_scope!=2&&Button("Original 1996 Campaigns",132,166,380,52,!modal,campaign_choice==-1))campaign_choice=-1;
+    if(campaign_scope==0&&Button("Original 1996 Campaigns",132,166,380,52,!modal,campaign_choice==-1))campaign_choice=-1;
     if(campaign_scope==2)DrawLabel(font_ui,22,emptyImported?"No custom campaigns":"CUSTOM CAMPAIGNS",132,180,C_STEEL);
     if(wheel&&!modal&&Hover(132,230,380,330))campaign_scroll-=wheel>0?1:-1;
-    campaign_scroll=max(0,min(campaign_scroll,max(0,(int)campaigns.size()-5)));
-    for(int row=0;campaign_scope!=1&&row<5&&row+campaign_scroll<(int)campaigns.size();++row){int i=row+campaign_scroll;if(Button(campaigns[i].title.substr(0,30),132,234+row*60,380,52,!modal,campaign_choice==i))campaign_choice=i;}
+    campaign_scroll=max(0,min(campaign_scroll,max(0,(int)campaigns.size()-4)));
+    for(int row=0;campaign_scope!=1&&row<4&&row+campaign_scroll<(int)campaigns.size();++row){int i=row+campaign_scroll;if(Button(campaigns[i].title.substr(0,30),132,234+row*60,380,52,!modal,campaign_choice==i))campaign_choice=i;}
     const ZCampaign *pack=campaign_choice<0?nullptr:&campaigns[campaign_choice];
-    string title=emptyImported?"Import a campaign pack to begin":pack?pack->title:"Original 1996 Campaigns",description=pack?pack->description:"The original Z campaign, preserved with its own progress.";
+    string title=emptyImported?"Import a campaign pack to begin":pack?pack->title:"Original 1996 Campaigns";
     DrawLabel(font_ui,28,title.substr(0,40),548,166,C_AMBER);
     int current=0,unlocked=0,count=emptyImported?0:pack?(int)pack->missions.size():(int)original_levels.size();
-    if(pack)ZCampaign_Progress(pack->id,current,unlocked);else {const char *home=getenv("HOME");if(!home)home=getenv("USERPROFILE");if(home){FILE *f=fopen((string(home)+"/.zod_campaign_progress").c_str(),"r");if(f){int ignored=fscanf(f,"%d %d",&current,&unlocked);(void)ignored;fclose(f);}}}
+    if(pack) ZCampaign_Progress(pack->id,current,unlocked);
+    else ReadOriginalProgress(count,current,unlocked);
     current=pack&&current==-2?-2:max(0,min(current,max(0,count-1)));unlocked=max(0,min(unlocked,max(0,count-1)));
     DrawLabel(font_ui_medium,20,emptyImported?"No campaign installed":to_string(count)+" missions / "+(pack?pack->difficulty:"Original difficulty"),548,212,C_STEEL);
     DrawLabel(font_ui_medium,19,emptyImported?"Use Import pack below to install a campaign.":"Completed missions and the next mission in line",548,246,C_STEEL);
-    auto completed=ZCampaign_Completed(pack?pack->id:"original");auto done=[&](int i){string key=pack?ZCampaign_MissionKey(*pack,i):original_levels[i].base;bool finished=!pack&&i<unlocked||find(completed.begin(),completed.end(),key)!=completed.end();if(!pack)for(const auto &score:ZHighScore_All())finished|=score.map_file==original_levels[i].file;return finished;};
-    auto visible=emptyImported?vector<int>{}:CampaignVisibleMissions(pack,pack?current:unlocked);int next=-1,finished=0;for(int i=0;i<count;++i){if(done(i))++finished;else if(next<0&&(!pack||i==current))next=i;}
-    if(pack&&ZCampaign_Branched(*pack))next=current>=0?current:-1;
+    const auto completed = CampaignCompletedMissions(pack,unlocked);
+    auto done = [&](int index) { return completed[index]; };
+    vector<int> visible;
+    int next = -1, finished = 0;
+    for (int i=0; i<count; ++i) {
+        if (done(i)) ++finished;
+        if (next<0 && !done(i) && (!pack || i==current)) next=i;
+    }
+    if (pack && ZCampaign_Branched(*pack)) next=current;
+    for (int i=0; i<count; ++i) {
+        if (done(i) || i==next) visible.push_back(i);
+    }
     if(campaign_previous_choice!=campaign_choice){campaign_mission_choice=next>=0?next:count-1;campaign_mission_scroll=max(0,(int)visible.size()-6);campaign_previous_choice=campaign_choice;}
     if(find(visible.begin(),visible.end(),campaign_mission_choice)==visible.end())campaign_mission_choice=visible.empty()?-1:visible.back();
     DrawLabel(font_ui_medium,18,emptyImported?"Your Original Campaign remains separate.":to_string(finished)+" completed / "+(next>=0?"next mission "+to_string(next+1):"campaign complete"),548,274,C_AMBER);
@@ -2902,35 +2933,47 @@ void ZFrontEnd::RenderCampaigns(){
     for(int row=0;row<6&&row+campaign_mission_scroll<(int)visible.size();++row){int i=visible[row+campaign_mission_scroll];string name=pack?pack->missions[i].title:original_levels[i].title;string label=to_string(i+1)+". "+(done(i)?"Completed / ":"Next / ")+name;
         while(label.size()>3&&TextWidth(font_ui,22,label)>568)label.pop_back();
         if(Button(label,548,306+row*35,600,32,!modal,campaign_mission_choice==i)){campaign_mission_choice=i;campaign_mission_focus=true;}}
-    if(visible.size()>6)DrawLabel(font_ui_medium,16,"Scroll for more completed missions",548,518,C_STEEL_DIM);
+    if(visible.size()>6)DrawLabel(font_ui_medium,16,"Scroll for more missions",1148,512,C_STEEL_DIM,2);
     string selectedTitle=campaign_mission_choice<0?"No missions":pack?pack->missions[campaign_mission_choice].title:original_levels[campaign_mission_choice].title;
-    DrawLabel(font_ui_medium,18,selectedTitle.substr(0,60),548,526,C_STEEL);
+    DrawLabel(font_ui_medium,18,selectedTitle.substr(0,48),548,526,C_STEEL);
     if(campaign_mission_choice>=0){string key=pack?ZCampaign_MissionKey(*pack,campaign_mission_choice):original_levels[campaign_mission_choice].base;for(auto &record:ZCampaign_Records(pack?pack->id:"original"))if(record.key==key){DrawLabel(font_ui_medium,16,"Best "+format_time(record.bestSeconds)+" / "+bot_difficulty_name[record.difficulty]+" / "+to_string(record.wins)+" wins / "+ZCampaign_Medal(record),548,548,C_AMBER);}}
 
-    auto choose=[&](){SelectCampaign(campaign_choice);history_briefing=false;};
-    if(Button(next>=0?"Continue":"Replay last",548,574,180,40,!modal&&count>0)||(!modal&&kb_activate&&!campaign_mission_focus&&count)){kb_activate=false;choose();StartLevel(next>=0?next:visible.empty()?-1:visible.back(),true);history_briefing=screen==SCR_BRIEFING;}
-    if(Button("Restart",744,574,170,40,!modal&&count>0)){choose();StartLevel(0,true);history_briefing=screen==SCR_BRIEFING;}
-    bool selected=campaign_mission_choice>=0;
-    if(Button(selected&&done(campaign_mission_choice)?"Replay mission":"Play next mission",930,574,218,40,!modal&&selected)||(!modal&&kb_activate&&campaign_mission_focus&&selected)){kb_activate=false;int i=campaign_mission_choice;choose();StartLevel(i,true);history_briefing=screen==SCR_BRIEFING;}
-    if(Button("Briefing",548,624,180,36,!modal&&selected)){int i=campaign_mission_choice;choose();OpenHistoryBriefing(i);}
-    string intro=CampaignMoviePath(pack,campaign_mission_choice,false),victory=selected&&done(campaign_mission_choice)?CampaignMoviePath(pack,campaign_mission_choice,true):"";
-    auto watch=[&](const string &file){ZAudio_PauseMusic(true);int result=ZMovie_Play(file);ZAudio_PauseMusic(false);SDL_FlushEvents(SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP);SDL_FlushEvents(SDL_EVENT_MOUSE_MOTION,SDL_EVENT_MOUSE_WHEEL);clicked=kb_activate=false;if(result==ZMOVIE_MISSING)campaign_error="Video playback is unavailable for this file on this platform.";};
-    if(Button("Intro video",744,624,170,36,!modal&&!intro.empty()))watch(intro);
-    if(Button("Victory video",930,624,218,36,!modal&&!victory.empty()))watch(victory);
-    if(!emptyImported&&!pack&&intro.empty()&&victory.empty())DrawLabel(font_ui_medium,16,"Import disc media for cinematics.",132,536,C_STEEL_DIM);
-    if(selected&&(pack||campaign_scope==1||campaigns.empty())){string preview=pack?pack->root+"/"+pack->missions[campaign_mission_choice].map:original_levels[campaign_mission_choice].file;DrawMapPreview(preview,pack?1068:132,pack?520:238,pack?80:380,pack?48:260);}
-    if(selected){string media="Media: ";if(pack){const auto &m=pack->missions[campaign_mission_choice];int missing=0;for(const auto &video:{m.video,m.victoryVideo})if(!video.empty()){string path;if(video.compare(0,9,"original:")==0){if(!ZMovie_HasClip(video.substr(9)))++missing;}else if(!ZCampaign_SafeAsset(pack->root,video,path))++missing;}media+=missing?to_string(missing)+" optional videos missing":"ready / briefing fallback supported";}else media+=intro.empty()?"import disc for optional cinematics":"cinematics installed";DrawLabel(font_ui_medium,15,media,548,562,C_STEEL_DIM);}
-    if(!emptyImported)DrawLabel(font_ui_medium,15,"Estimated campaign length: "+to_string(count*10)+"-"+to_string(count*25)+" min",132,600,C_STEEL_DIM);
-    if(pack){if(campaign_cover_path!=pack->root+"/"+pack->cover){SDL_DestroyTexture(campaign_cover);campaign_cover=nullptr;campaign_cover_path=pack->root+"/"+pack->cover;string path;if(!pack->cover.empty()&&ZCampaign_SafeAsset(pack->root,pack->cover,path)){SDL_Surface *image=IMG_Load(path.c_str());if(image){campaign_cover=SDL_CreateTextureFromSurface(renderer,image);SDL_DestroySurface(image);}}}if(campaign_cover){float w,h;SDL_GetTextureSize(campaign_cover,&w,&h);float scale=min(160.0f/w,58.0f/h);SDL_FRect dst{330,548,w*scale,h*scale};SDL_RenderTexture(renderer,campaign_cover,nullptr,&dst);}}
-    if(pack){DrawLabel(font_ui_medium,17,(pack->author.empty()?"Community campaign":"By "+pack->author).substr(0,46),132,526,C_STEEL_DIM);float tx=132,width=180;std::istringstream text(pack->description);string word,line;int row=0;while(text>>word){if(!line.empty()&&TextWidth(font_ui_medium,16,line+" "+word)>width){DrawLabel(font_ui_medium,16,line,tx,545+row*16,C_STEEL_DIM);line.clear();if(++row>=1)break;}if(!line.empty())line+=' ';line+=word;}if(row<1&&!line.empty())DrawLabel(font_ui_medium,16,line,tx,545+row*16,C_STEEL_DIM);}
-    if(!campaign_error.empty())DrawLabel(font_ui_medium,15,campaign_error.substr(0,110),132,712,C_RED);
-    if(Button("Video gallery",132,620,174,36,!modal&&count>0)){campaign_gallery=true;gallery_scroll=0;}
-    if(Button("Manage pack",322,620,174,36,!modal&&pack))campaign_manage=true;
-    if(Button("Mission details",132,574,174,36,!modal&&campaign_mission_choice>=0))campaign_records=true;
-    if(campaign_scope!=1&&Button("Import pack",132,670,174,40,!modal))ZCampaign_PickPack(SDL_GetKeyboardFocus());
-    if(campaign_scope!=1&&Button("Open folder",322,670,174,40,!modal))SDL_OpenURL(("file://"+ZCampaign_Root()).c_str());
-    if(Button("Refresh",512,670,144,40,!modal))ScanCampaigns();
-    if(Button("Back",1004,670,144,40,!modal)||kb_back){if(modal){campaign_import_preview=campaign_manage=campaign_records=campaign_gallery=false;}else screen=campaign_scope?SCR_SINGLE_PLAYER:SCR_MAIN;kb_back=false;}
+    auto startMission = [&](int index) {
+        kb_activate = false;
+        SelectCampaign(campaign_choice);
+        StartLevel(index, true);
+        history_briefing = screen == SCR_BRIEFING;
+    };
+    if (Button("Continue Campaign",548,584,290,46,!modal&&next>=0,true) ||
+        (!modal&&kb_activate&&!campaign_mission_focus&&next>=0)) {
+        startMission(next);
+        return;
+    }
+    const bool selected = campaign_mission_choice >= 0;
+    if (Button("Start Selected Mission",854,584,294,46,!modal&&selected) ||
+        (!modal&&kb_activate&&campaign_mission_focus&&selected)) {
+        startMission(campaign_mission_choice);
+        return;
+    }
+    if (selected) {
+        const string preview = pack ? pack->root+"/"+pack->missions[campaign_mission_choice].map
+                                    : original_levels[campaign_mission_choice].file;
+        DrawMapPreview(preview,132,campaign_scope==1?200:484,380,campaign_scope==1?360:146);
+    }
+    if (Button("Mission details",548,644,174,40,!modal&&selected)) campaign_records=true;
+    if (Button("Briefing",738,644,144,40,!modal&&selected)) {
+        SelectCampaign(campaign_choice);
+        OpenHistoryBriefing(campaign_mission_choice);
+        return;
+    }
+    if (campaign_scope!=1&&Button("Import pack",132,670,174,40,!modal)) ZCampaign_PickPack(SDL_GetKeyboardFocus());
+    if (campaign_scope!=1&&Button("Open folder",322,670,174,40,!modal)) SDL_OpenURL(("file://"+ZCampaign_Root()).c_str());
+    if (!campaign_error.empty()) {
+        string message=campaign_error;
+        while(TextWidth(font_ui_medium,15,message)>760&&!message.empty()) message.pop_back();
+        DrawLabel(font_ui_medium,15,message,132,712,C_RED);
+    }
+    if(Button("Back",1004,644,144,40,!modal)||kb_back){if(modal){campaign_import_preview=campaign_records=false;}else screen=campaign_scope?SCR_SINGLE_PLAYER:SCR_MAIN;kb_back=false;}
     if(campaign_import_preview){auto requirements=ZCampaign_Compatibility(campaign_pack_summary,campaigns);bool existing=false,newer=true,author=false;string installedVersion;for(auto &pack:campaigns)if(pack.id==campaign_pack_summary.id){existing=true;installedVersion=pack.version;newer=ZCampaign_CompareVersion(campaign_pack_summary.version,pack.version)>0;string marker;author=ZCampaign_SafeAsset(pack.root,".zod-authoring",marker);}
         DrawPanel(240,150,800,530);DrawLabel(font_ui,28,"INSTALL CAMPAIGN PACK",272,172,C_AMBER);DrawLabel(font_ui,25,campaign_pack_summary.title.substr(0,48)+" / v"+campaign_pack_summary.version,272,220,C_STEEL);DrawLabel(font_ui_medium,18,"Engine: "+(campaign_pack_summary.engineMin.empty()?string("any"):campaign_pack_summary.engineMin)+" to "+(campaign_pack_summary.engineMax.empty()?string("latest"):campaign_pack_summary.engineMax)+" / running "+ZOD_VERSION,272,260,C_STEEL);
         auto &dependencies=campaign_pack_summary.requires;if(wheel)campaign_dependency_scroll-=wheel>0?1:-1;campaign_dependency_scroll=max(0,min(campaign_dependency_scroll,max(0,(int)dependencies.size()-6)));if(dependencies.empty())DrawLabel(font_ui_medium,19,"No additional campaign packs required",272,306,C_STEEL);for(int row=0;row<6&&row+campaign_dependency_scroll<(int)dependencies.size();++row){auto dependency=dependencies[row+campaign_dependency_scroll];string id=dependency.substr(0,dependency.find('@')),status="missing";for(auto &pack:campaigns)if(pack.id==id)status="installed v"+pack.version;DrawLabel(font_ui_medium,18,(dependency+" / "+status).substr(0,82),272,304+row*32,C_STEEL);}
@@ -2938,13 +2981,73 @@ void ZFrontEnd::RenderCampaigns(){
         if(!campaign_error.empty())DrawLabel(font_ui_medium,16,campaign_error.substr(0,88),272,582,C_AMBER);
         if(Button(existing?"Update":"Install",272,610,240,44,requirements.empty()&&!author&&(!existing||newer))&&ZCampaign_ImportPack(campaign_pack_path,campaign_error,existing)){campaign_import_preview=false;ScanCampaigns();}if(Button("Cancel",768,610,240,44))campaign_import_preview=false;
     }
-    if(campaign_manage&&pack){auto backups=ZCampaign_Backups(pack->id);campaign_backup_choice=backups.empty()?0:campaign_backup_choice%backups.size();DrawPanel(260,190,760,420);DrawLabel(font_ui,28,"MANAGE CAMPAIGN",292,214,C_AMBER);DrawLabel(font_ui,24,pack->title.substr(0,36)+" / v"+pack->version,292,266,C_STEEL);DrawLabel(font_ui_medium,18,"Uninstall and restore retain mission progress and records.",292,310,C_STEEL);DrawLabel(font_ui_medium,17,"Restore also checks other installed packs for dependency conflicts.",292,342,C_STEEL_DIM);
-        if(backups.empty())DrawLabel(font_ui_medium,18,"No previous update backups",292,390,C_STEEL_DIM);else {if(Button("Backup v"+backups[campaign_backup_choice].version+" (change)",292,382,380,42))campaign_backup_choice=(campaign_backup_choice+1)%backups.size();if(Button("Restore backup",690,382,298,42)&&ZCampaign_RestoreBackup(pack->id,backups[campaign_backup_choice].folder,campaign_error)){campaign_manage=false;ScanCampaigns();}}
-        if(!campaign_error.empty())DrawLabel(font_ui_medium,16,campaign_error.substr(0,80),292,472,C_AMBER);if(Button("Uninstall pack",292,530,280,44)){string id=pack->id;if(ZCampaign_Uninstall(id,campaign_error)){campaign_manage=false;campaign_choice=-1;ScanCampaigns();}}if(Button("Cancel",708,530,280,44))campaign_manage=false;
-    }
     if(campaign_records){DrawPanel(160,150,960,450);string previewPath;if(pack)ZCampaign_SafeAsset(pack->root,pack->missions[campaign_mission_choice].map,previewPath);else previewPath=original_levels[campaign_mission_choice].file;DrawMapPreview(previewPath,192,248,240,224);DrawLabel(font_ui,28,"MISSION DETAILS & RECORD",192,176,C_AMBER);string key=pack?ZCampaign_MissionKey(*pack,campaign_mission_choice):original_levels[campaign_mission_choice].base;bool found=false;for(auto&r:ZCampaign_Records(pack?pack->id:"original"))if(r.key==key){found=true;time_t when=r.completedAt;char date[64]={};if(auto *local=localtime(&when))strftime(date,sizeof(date),"%Y-%m-%d %H:%M",local);else snprintf(date,sizeof(date),"Unknown date");DrawLabel(font_ui,24,"Best time: "+format_time(r.bestSeconds)+" / "+to_string(r.wins)+" wins",464,248,C_STEEL);DrawLabel(font_ui,22,"Last victory: "+string(date),464,296,C_STEEL);DrawLabel(font_ui,22,"Last battle: "+to_string(r.kills)+" kills / "+to_string(r.lost)+" losses",464,338,C_STEEL);DrawLabel(font_ui,22,"Highest difficulty: "+string(bot_difficulty_name[r.difficulty])+" / "+ZCampaign_Medal(r),464,380,C_AMBER);}DrawLabel(font_ui_medium,16,"Gold: no losses on Hard/Expert. Silver: no losses. Bronze: victory.",192,496,C_STEEL_DIM);if(!found)DrawLabel(font_ui,22,"Detailed records will appear after your next victory.",464,300,C_STEEL);if(Button("Close",908,530,180,44))campaign_records=false;}
-    if(campaign_gallery){DrawPanel(220,140,840,500);DrawLabel(font_ui,28,"UNLOCKED VIDEO GALLERY",252,166,C_AMBER);vector<pair<string,string>> clips;for(int i:visible){string title=pack?pack->missions[i].title:original_levels[i].title;string intro=CampaignMoviePath(pack,i,false),win=done(i)?CampaignMoviePath(pack,i,true):"";if(!intro.empty())clips.push_back({to_string(i+1)+". "+title+" / Intro",intro});if(!win.empty())clips.push_back({to_string(i+1)+". "+title+" / Victory",win});}if(wheel)gallery_scroll-=wheel>0?1:-1;gallery_scroll=max(0,min(gallery_scroll,max(0,(int)clips.size()-7)));for(int row=0;row<7&&row+gallery_scroll<(int)clips.size();++row){auto &clip=clips[row+gallery_scroll];if(Button(clip.first.substr(0,60),252,218+row*44,776,38))watch(clip.second);}if(clips.empty())DrawLabel(font_ui,22,"No unlocked videos installed for this campaign.",252,250,C_STEEL);if(Button("Close",848,574,180,42))campaign_gallery=false;}
 
+
+}
+
+
+void ZFrontEnd::OpenCampaignVideos()
+{
+    ScanCampaigns();
+    gallery_clips.clear();
+    gallery_error.clear();
+    gallery_scroll=0;
+    int current, unlocked;
+    ReadOriginalProgress((int)original_levels.size(),current,unlocked);
+    auto addClips = [&](const ZCampaign *pack) {
+        const auto done = CampaignCompletedMissions(pack,unlocked);
+        for (int i=0; i<(int)done.size(); ++i) {
+            if (!done[i]) continue;
+            const string &mission = pack ? pack->missions[i].title : original_levels[i].title;
+            const string campaign = pack ? pack->title : "Original 1996";
+            for (bool victory : {false,true}) {
+                string path = CampaignMoviePath(pack,i,victory);
+                if (!path.empty()) {
+                    gallery_clips.emplace_back(campaign+" / "+mission+(victory?" / Victory":" / Intro"),path);
+                }
+            }
+        }
+    };
+    addClips(nullptr);
+    for (const auto &pack : campaigns) addClips(&pack);
+    Sound(snd_click);
+    screen=SCR_CAMPAIGN_VIDEOS;
+}
+
+void ZFrontEnd::RenderCampaignVideos()
+{
+    DimScreen(190);
+    DrawPanel(150,100,980,610);
+    DrawLabel(font_ui,30,"CAMPAIGN VIDEOS",184,126,C_AMBER);
+    DrawLabel(font_ui_medium,20,"Cinematics unlock when you complete their mission.",184,176,C_STEEL);
+    constexpr int rows=8;
+    const int lastPage=max(0,(int)gallery_clips.size()-rows);
+    if (wheel) gallery_scroll=max(0,min(gallery_scroll-(wheel>0?1:-1),lastPage));
+    if (gallery_clips.empty()) DrawLabel(font_ui,22,"No unlocked videos installed.",184,242,C_STEEL);
+    for (int row=0; row<rows && row+gallery_scroll<(int)gallery_clips.size(); ++row) {
+        const auto &clip=gallery_clips[row+gallery_scroll];
+        string label=clip.first;
+        while (TextWidth(font_ui,23,label)>870 && !label.empty()) label.pop_back();
+        if (Button(label,184,216+row*48,912,40)) {
+            ZAudio_PauseMusic(true);
+            const int result=ZMovie_Play(clip.second);
+            ZAudio_PauseMusic(false);
+            SDL_FlushEvents(SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_CANCELED);
+            SDL_FlushEvents(SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_GAMEPAD_BUTTON_UP);
+            clicked=kb_activate=focus_activate=false;
+            gallery_error=result==ZMOVIE_MISSING?"Could not play this cinematic.":"";
+        }
+    }
+    if (!gallery_error.empty()) DrawLabel(font_ui_medium,19,gallery_error,184,605,C_RED);
+    if (lastPage>0) {
+        if (Button("Previous",184,644,140,40,gallery_scroll>0)) gallery_scroll=max(0,gallery_scroll-rows);
+        if (Button("More",340,644,140,40,gallery_scroll<lastPage)) gallery_scroll=min(lastPage,gallery_scroll+rows);
+    }
+    if (Button("Back",952,644,144,40)||kb_back) {
+        kb_back=false;
+        screen=SCR_MAIN;
+    }
 }
 
 

@@ -1411,17 +1411,17 @@ void ZPlayer::set_computer_message_event(ZPlayer *p, char *data, int size, int d
 	{
 	case COMP_VEHICLE_SND:
 		ZSoundEngine::PlayWav(pi->sound);
-		p->zcomp_msg.DisplayMessage(VEHICLE_MANUFACTURED_MSG, pi->ref_id);p->BattleFeedback("Vehicle manufactured. Space focuses the new unit.");
+
 		p->AddSpaceBarEvent(SpaceBarEvent(pi->ref_id, true));
 		break;
 	case COMP_ROBOT_SND:
 		ZSoundEngine::PlayWav(pi->sound);
-		p->zcomp_msg.DisplayMessage(ROBOT_MANUFACTURED_MSG, pi->ref_id);p->BattleFeedback("Infantry manufactured. Space focuses the new squad.");
+
 		p->AddSpaceBarEvent(SpaceBarEvent(pi->ref_id, true));
 		break;
 	case COMP_GUN_SND:
 		ZSoundEngine::PlayWav(pi->sound);
-		p->zcomp_msg.DisplayMessage(GUN_MANUFACTURED_MSG, pi->ref_id);p->BattleFeedback("Cannon ready. Space opens its factory.");
+
 		p->AddSpaceBarEvent(SpaceBarEvent(pi->ref_id, false, true));
 		break;
 	case COMP_STARTING_MANUFACTURE_SND:

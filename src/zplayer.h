@@ -204,11 +204,12 @@ class ZPlayer : public ZClient
         std::vector<BattleNotification> battle_notifications;bool notification_click=false;
         void NotifyBattle(const std::string &text,int x,int y,bool damage=false);
         bool ClickNotification(int x,int y);
+        std::vector<std::pair<SDL_Rect,const BattleNotification *>> NotificationRows() const;
         ZReplayRecorder replay_recorder;ZReplayTape replay_tape;bool replay_active=false,replay_paused=false,replay_ended=false;size_t replay_index=0;double replay_clock=0,replay_speed=1;Uint64 replay_tick=0,replay_record_start=0;int replay_previous_team=1;
         bool replay_seeking=false;bool ReplayClick(int x,int y);void SeekReplay(double milliseconds);
         bool PlayReplay(const std::string &path);void StopReplay();void ProcessReplay();void RenderReplay();void RecordReplayPacket(int id,const char *data,int size);
         void BattleFeedback(const std::string &text);void RenderBattleFeedback();void SelectNextIdleFactory();
-        std::string battle_notice;Uint64 battle_notice_until=0;int last_factory_ref=-1;
+        int last_factory_ref=-1;
         struct Dialogue {std::string speaker,character,text;int seconds=8;};std::vector<Dialogue> dialogue_queue,dialogue_history;ZPortrait dialogue_portrait;Uint64 dialogue_started=0;int dialogue_page=0;
         struct BattleEvent {int second=0;std::string kind,text;int amount=0;};std::vector<BattleEvent> battle_timeline;int battle_produced=0,battle_damage=0;bool debrief_open=false,orders_open=false;int debrief_scroll=0,order_choice=0;std::vector<waypoint> edited_orders,original_orders;int edited_order_ref=-1;
         std::string session_campaign,session_mission,session_campaign_version;unsigned recorded_seed=0;

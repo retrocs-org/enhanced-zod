@@ -29,11 +29,23 @@ void shutdown(SDL_Process *p){if(p)SDL_KillProcess(p,true);}
 int ZMovie_PlayPortable(const string &path){
  ZGamepad_SetEditor(false);
  auto *renderer=ZVideo_GetRenderer();auto *window=ZVideo_GetWindow();ifstream check(path);if(!renderer||!window||!check)return ZMOVIE_MISSING;
- string ffmpeg;const char *base=SDL_GetBasePath();if(base)ffmpeg=string(base)+"ffmpeg";
+ const char *base = SDL_GetBasePath();
 #ifdef _WIN32
- ffmpeg+=".exe";
+ const string executable = "ffmpeg.exe";
+#else
+ const string executable = "ffmpeg";
 #endif
- SDL_PathInfo info;if(ffmpeg.empty()||!SDL_GetPathInfo(ffmpeg.c_str(),&info))ffmpeg="ffmpeg";
+ string ffmpeg = executable;
+ if (base) {
+     const string dir = base;
+     for (const string &candidate : {dir+executable, dir+"../MacOS/"+executable}) {
+         SDL_PathInfo info;
+         if (SDL_GetPathInfo(candidate.c_str(),&info) && info.type==SDL_PATHTYPE_FILE) {
+             ffmpeg=candidate;
+             break;
+         }
+     }
+ }
  const int width=640,height=360;string filter="scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2:black";
  SDL_Process *video=decoder({ffmpeg,"-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",path,"-an","-vf",filter,"-r","30","-pix_fmt","rgba","-f","rawvideo","pipe:1"});if(!video)return ZMOVIE_MISSING;
  SDL_Process *audio=decoder({ffmpeg,"-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",path,"-vn","-ac","2","-ar","48000","-f","f32le","pipe:1"});

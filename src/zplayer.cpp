@@ -268,7 +268,7 @@ void ZPlayer::ResetMatchStats()
 {
     session_campaign.clear();session_mission.clear();session_campaign_version.clear();recorded_seed=0;dialogue_queue.clear();dialogue_history.clear();dialogue_started=0;battle_timeline.clear();battle_produced=battle_damage=0;debrief_open=orders_open=false;debrief_scroll=0;edited_orders.clear();edited_order_ref=-1;
     battle_notifications.clear();notification_click=false;notification_history=false;notification_history_page=0;notification_sound_at[0]=notification_sound_at[1]=0;
-    battle_notice.clear();battle_notice_until=0;last_factory_ref=-1;summary_menu_ready=false;objective_text.clear();objective_total=0;objective_x=objective_y=-1;
+    last_factory_ref=-1;summary_menu_ready=false;objective_text.clear();objective_total=0;objective_x=objective_y=-1;
 	show_match_summary = false;
 	summary_pending = false;
 	summary_show_time = 0;
